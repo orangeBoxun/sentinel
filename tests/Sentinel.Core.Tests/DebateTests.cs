@@ -416,6 +416,28 @@ public class DebateTests
     }
 
     [Fact]
+    public async Task 带上补充信息时会在记录里说一声()
+    {
+        var handler = new ScriptedHandler { Patched = _ => "[false, \"还是漏\", false]" };
+        var pending = new Queue<string>(new[] { "这页是我在查资料，不是摸鱼" });
+
+        var lines = new List<DebateLine>();
+        var debate = new ModelDebate(new ModelClient(new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) }));
+
+        await debate.RunAsync(
+            Provider("a"), Provider("b"),
+            "禁止与学习工作无关的浏览", Snapshot(),
+            "违规", "我在查资料",
+            line => lines.Add(line),
+            CancellationToken.None,
+            _ => Task.FromResult(new DebateCheckpoint(false)),
+            () => pending.Count > 0 ? new[] { pending.Dequeue() } : Array.Empty<string>(),
+            roundsPerBatch: 1);
+
+        Assert.Contains(lines, l => l.IsSystem && l.Text.Contains("已带上你补充的：这页是我在查资料"));
+    }
+
+    [Fact]
     public async Task 每批轮数可以改成五()
     {
         var handler = new ScriptedHandler { Patched = _ => "[false, \"还是漏\", false]" };

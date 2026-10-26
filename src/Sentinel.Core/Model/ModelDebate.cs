@@ -165,7 +165,16 @@ public sealed class ModelDebate
         var serviceDown = false;
 
         // 用户随时能发一句话；每次要开口问模型之前取一次，下一个说话的那一方就看得见。
-        void TakeNotes() => Collect(drainNotes, notes);
+        void TakeNotes()
+        {
+            var before = notes.Count;
+
+            Collect(drainNotes, notes);
+
+            // 用户发的话到底有没有被带上，得让他看得见 —— 否则他只会觉得"没人理我"。
+            for (var i = before; i < notes.Count; i++)
+                say(new DebateLine("系统", $"已带上你补充的：{notes[i]}", IsSystem: true));
+        }
 
         var batchSize = Math.Max(1, roundsPerBatch);
 
@@ -450,6 +459,18 @@ public sealed class ModelDebate
             }
         }
 
+        if (drainNotes is not null)
+        {
+            var leftovers = drainNotes().Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+
+            if (leftovers.Count > 0)
+            {
+                say(new DebateLine("系统",
+                    "你最后发的这几句没赶上任何一次请求（讨论已经结束）："
+                    + string.Join("；", leftovers), IsSystem: true));
+            }
+        }
+
         if (!passed)
         {
             say(new DebateLine("系统",
@@ -630,8 +651,8 @@ public sealed class ModelDebate
             禁令（用户写给自己看的）：
             {instruction}
 
-            {page}
             {extra}
+            {page}
             同一页上两家的判断：
             - 你（{correct.Name}）：{Short(correctResult)}
             - 另一个模型（{wrong.Name}）：{Short(wrongResult)}
@@ -681,8 +702,8 @@ public sealed class ModelDebate
             禁令（用户写给自己看的）：
             {instruction}
 
-            {page}
             {extra}
+            {page}
             你刚才的判断：{Short(own)}
             另一个模型（{other.Name}）的判断：{Short(otherResult)}
             用户自己认为这页「{Word(goal)}」—— 按这个标准，你这一方漏了。
@@ -755,8 +776,8 @@ public sealed class ModelDebate
             禁令（现在这一版；补丁会被逐字追加到后面，用来重新判断）：
             {instruction}
 
-            {page}
             {extra}
+            {page}
             你自己的判断：{Short(own)}
             另一个模型（{other.Name}）的判断：{Short(otherResult)}
             {blame}
@@ -799,8 +820,8 @@ public sealed class ModelDebate
             禁令（现在这一版；补丁会被逐字追加到后面，用来重新判断）：
             {instruction}
 
-            {page}
             {extra}
+            {page}
             你们刚才的判断：
             - 你自己（{self.Name}）：{Short(own)}
             - 另一个模型（{other.Name}）：{Short(otherResult)}
@@ -840,7 +861,7 @@ public sealed class ModelDebate
     private static string Notes(IReadOnlyList<string> notes) =>
         notes.Count == 0
             ? ""
-            : "\n用户补充的信息（按这个理解这一页）：\n"
+            : "\n用户自己在讨论中追加的说明（必须按这个理解这一页，它比从版式上的推测可靠）：\n"
               + string.Join("\n", notes.Select(n => "· " + n)) + "\n";
 
     private const string SystemPrompt =
