@@ -1205,7 +1205,11 @@
 
                                 <WrapPanel Margin="0,14,0,0">
                                     <TextBlock Text="目标：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" />
-                                    <ComboBox x:Name="DiagModelTargetPicker" Width="240" Margin="8,0,12,0" DisplayMemberPath="DisplayName" />
+                                    <ComboBox x:Name="DiagModelTargetPicker" Width="240" Margin="8,0,12,0" DisplayMemberPath="DisplayName"
+                                              SelectionChanged="DiagModelTargetPicker_SelectionChanged" />
+
+                                    <TextBlock Text="窗口：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" />
+                                    <ComboBox x:Name="DiagModelWindowPicker" Width="320" Margin="8,0,12,0" DisplayMemberPath="Display" />
 
                                     <TextBlock Text="问：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" />
                                     <ComboBox x:Name="DiagProviderPicker" Width="170" Margin="8,0,12,0" DisplayMemberPath="Display" />

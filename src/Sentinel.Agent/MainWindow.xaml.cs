@@ -3600,6 +3600,8 @@ public partial class MainWindow : Window
             : _windows.FirstOrDefault(w => w.Value.ProcessId == previousDiag.Value.ProcessId
                                            && w.Value.NativeHandle == previousDiag.Value.NativeHandle);
         DiagWindowPicker.SelectedItem = keepDiag ?? _windows.FirstOrDefault();
+
+        RefreshDiagModelWindowChoices();
     }
 
     private void RefreshWindowPicker_Click(object sender, RoutedEventArgs e) => RefreshWindows();
@@ -3702,19 +3704,13 @@ public partial class MainWindow : Window
         if (_windows.Count == 0)
             RefreshWindows();
 
-        var matches = _windows.Select(w => w.Value)
-            .Where(w => TargetMatcher.Matches(target, w))
-            .ToList();
-
-        var window = matches.FirstOrDefault(w => w.IsExposed && !w.IsMinimized) ?? matches.FirstOrDefault();
-
-        if (window is null)
+        if (DiagModelWindowPicker.SelectedItem is not Choice<WindowRef> choice)
         {
             DiagModelBox.Text = "这个目标现在没有匹配的窗口 —— 先把那个应用打开。";
             return;
         }
 
-        new DebateWindow(_state, target, window) { Owner = this }.ShowDialog();
+        new DebateWindow(_state, target, choice.Value) { Owner = this }.ShowDialog();
     }
 
     private void RefreshDiagTargets()
@@ -3735,6 +3731,42 @@ public partial class MainWindow : Window
 
         DiagProviderPicker.ItemsSource = options;
         DiagProviderPicker.SelectedItem = options.FirstOrDefault(o => o.Value == chosen) ?? options[0];
+
+        RefreshDiagModelWindowChoices();
+    }
+
+    private void DiagModelTargetPicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        => RefreshDiagModelWindowChoices();
+
+    /// <summary>
+    /// 模型自检要问的是"这一个窗口"，不是"随便一个匹配的窗口" —— 浏览器开好几个窗口时，
+    /// 自动挑的那个经常不是你想测的那一页。这里按目标列出所有匹配的窗口，让用户自己选。
+    /// </summary>
+    private void RefreshDiagModelWindowChoices()
+    {
+        if (DiagModelWindowPicker is null)
+            return;
+
+        var previous = DiagModelWindowPicker.SelectedItem as Choice<WindowRef>;
+        var target = DiagModelTargetPicker.SelectedItem as Target;
+
+        var matches = _windows
+            .Where(w => target is not null && TargetMatcher.Matches(target, w.Value))
+            .OrderByDescending(w => w.Value.IsForeground)
+            .ThenByDescending(w => w.Value.IsExposed)
+            .ThenBy(w => w.Value.MainWindowTitle, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        DiagModelWindowPicker.ItemsSource = matches;
+
+        var keep = previous is null
+            ? null
+            : matches.FirstOrDefault(m => m.Value.NativeHandle == previous.Value.NativeHandle);
+
+        DiagModelWindowPicker.SelectedItem =
+            keep
+            ?? matches.FirstOrDefault(m => m.Value.IsExposed && !m.Value.IsMinimized)
+            ?? matches.FirstOrDefault();
     }
 
     private async void RunModelDiagnose_Click(object sender, RoutedEventArgs e)
@@ -3754,8 +3786,14 @@ public partial class MainWindow : Window
             if (_windows.Count == 0)
                 RefreshWindows();
 
+            if (DiagModelWindowPicker.SelectedItem is not Choice<WindowRef> choice)
+            {
+                DiagModelBox.Text = "这个目标现在没有匹配的窗口 —— 先把那个应用打开，再点「刷新窗口」。";
+                return;
+            }
+
             var providerId = (DiagProviderPicker.SelectedItem as Choice<string?>)?.Value;
-            DiagModelBox.Text = await DiagnoseModelAsync(target, providerId);
+            DiagModelBox.Text = await DiagnoseModelAsync(target, providerId, choice.Value);
         }
         catch (Exception ex)
         {
@@ -3781,7 +3819,8 @@ public partial class MainWindow : Window
     /// 缓存里那份在第 5 步单独列出来，两者对不上本身就说明问题。
     /// </para>
     /// </summary>
-    private async Task<string> DiagnoseModelAsync(Target target, string? onlyProviderId = null)
+    private async Task<string> DiagnoseModelAsync(
+        Target target, string? onlyProviderId = null, WindowRef? chosenWindow = null)
     {
         var steps = new List<string>();
         var report = new List<string>();
@@ -3803,8 +3842,18 @@ public partial class MainWindow : Window
             return Summarize(steps, report);
         }
 
-        var window = matches.FirstOrDefault(w => w.IsForeground) ?? matches[0];
-        report.Add($"   {matches.Count} 个窗口匹配，挑了这个：PID {window.ProcessId}「{window.MainWindowTitle}」");
+        // 用用户在下拉框里选的那个；选中的窗口没了才退回自动挑。
+        var picked = chosenWindow is null
+            ? null
+            : matches.FirstOrDefault(w => w.NativeHandle == chosenWindow.NativeHandle);
+
+        if (chosenWindow is not null && picked is null)
+            report.Add("   ⚠ 你选的那个窗口已经不在了（关掉了或者换了页面），改用匹配到的第一个。");
+
+        var window = picked ?? matches.FirstOrDefault(w => w.IsForeground) ?? matches[0];
+
+        report.Add($"   {matches.Count} 个窗口匹配；测的是 PID {window.ProcessId}「{window.MainWindowTitle}」"
+                   + (picked is null ? "（自动挑的）" : "（你选的那个）"));
         report.Add($"   前台={Yes(window.IsForeground)}  露在屏幕上={Yes(window.IsExposed)}  最小化={Yes(window.IsMinimized)}");
 
         if (window.IsMinimized)
