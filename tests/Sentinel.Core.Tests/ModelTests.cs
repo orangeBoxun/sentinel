@@ -262,6 +262,18 @@ public class ModelTests
     }
 
     [Fact]
+    public void 判不违规时也要保留原因()
+    {
+        // 讨论里"它为什么说不违规"正是最有用的信息。以前只在判违规时留原因，
+        // 结果是讨论只能看到"不违规"三个字，没法对症下药。
+        var result = ModelClient.ParseVerdict("""[false, "只是搜索结果页，没点进去", false]""");
+
+        Assert.Equal(ModelCallOutcome.Answered, result.Outcome);
+        Assert.False(result.Violates);
+        Assert.Equal("只是搜索结果页，没点进去", result.Reason);
+    }
+
+    [Fact]
     public void Fences_and_chatter_around_the_array_are_tolerated()
     {
         // 各家模型都爱加代码块和一句前言，因为多了三个反引号就丢掉一次判定太亏了。

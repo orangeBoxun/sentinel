@@ -43,6 +43,9 @@ public class DebateTests
         /// <summary>前几次答辩只回一句短话（模拟"压根不辩驳"）。</summary>
         public int ShortDefenses { get; set; }
 
+        /// <summary>第几次请求之后一律失败（模拟跑着跑着限流/欠费）。</summary>
+        public int? FailAfterCalls { get; set; }
+
         public int DefendCalls { get; private set; }
 
         public string Reply { get; set; } = "它说的“中间页”站不住：摘要已经是完整的新闻内容，不是在找资料。";
@@ -71,6 +74,9 @@ public class DebateTests
 
             if (Broken.Contains(model))
                 throw new HttpRequestException("目标计算机积极拒绝，无法连接。");
+
+            if (FailAfterCalls is { } limit && Calls.Count > limit)
+                throw new HttpRequestException("模拟：请求被限流");
 
             // 判定走的是真实判定路径（system 里是"你是一个内容审查器"），要回 JSON；
             // 诊断/补丁/各写各的，都是自由文本。
@@ -462,6 +468,79 @@ public class DebateTests
         Assert.False(outcome.Verified);
 
         Assert.Contains(lines, l => l.IsSystem && l.Text.Contains("防止一直烧下去"));
+    }
+
+    [Fact]
+    public async Task 同一条补丁重复提交会被跳过()
+    {
+        var same = "补丁：\n- 搜索页只要搜索词指向娱乐或热点新闻，就从严判违规。";
+
+        var handler = new ScriptedHandler
+        {
+            Patched = _ => "[false, \"还是漏\", false]",
+            Fix = same,
+            Proposal = same,
+        };
+
+        var lines = new List<DebateLine>();
+        var debate = new ModelDebate(new ModelClient(new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) }));
+
+        var outcome = await debate.RunAsync(
+            Provider("a"), Provider("b"),
+            "禁止与学习工作无关的浏览", Snapshot(),
+            "违规", "我在查资料",
+            line => lines.Add(line),
+            CancellationToken.None,
+            _ => Task.FromResult(new DebateCheckpoint(false)),
+            roundsPerBatch: 2);
+
+        Assert.False(outcome!.Verified);
+        Assert.Contains(lines, l => l.IsSystem && l.Text.Contains("已经试过、没用"));
+    }
+
+    [Fact]
+    public async Task 重判给出的理由会带进下一轮()
+    {
+        var handler = new ScriptedHandler
+        {
+            Patched = _ => "[false, \"这是知乎搜索页，属于中间页\", false]",
+        };
+
+        var lines = new List<DebateLine>();
+        var debate = new ModelDebate(new ModelClient(new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) }));
+
+        await debate.RunAsync(
+            Provider("a"), Provider("b"),
+            "禁止与学习工作无关的浏览", Snapshot(),
+            "违规", "我在查资料",
+            line => lines.Add(line),
+            CancellationToken.None,
+            _ => Task.FromResult(new DebateCheckpoint(false)),
+            roundsPerBatch: 2);
+
+        // 第二轮的任何一条提示词里，都该带着"它这次为什么还是判错"（前 8 次是第一轮：2 次独立判断 + 6 次）。
+        Assert.Contains(handler.Calls.Skip(8), c => c.Body.Contains("属于中间页"));
+    }
+
+    [Fact]
+    public async Task 服务商全挂时直接停下_不把失败重复一遍()
+    {
+        var handler = new ScriptedHandler { FailAfterCalls = 2 };
+
+        var lines = new List<DebateLine>();
+        var debate = new ModelDebate(new ModelClient(new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) }));
+
+        var outcome = await debate.RunAsync(
+            Provider("a"), Provider("b"),
+            "禁止与学习工作无关的浏览", Snapshot(),
+            "违规", "我在查资料",
+            line => lines.Add(line),
+            CancellationToken.None,
+            _ => Task.FromResult(new DebateCheckpoint(false)),
+            roundsPerBatch: 3);
+
+        Assert.Equal(1, outcome!.Rounds);
+        Assert.Contains(lines, l => l.IsSystem && l.Text.Contains("一个都没答上来"));
     }
 
     [Fact]

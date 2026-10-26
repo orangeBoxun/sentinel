@@ -153,6 +153,7 @@ public sealed class ModelDebate
         var wrongResult = correct is null ? null : ReferenceEquals(correct, a) ? b1 : a1;
 
         var patch = new List<string>();
+        var tried = new HashSet<string>(StringComparer.Ordinal);
         var notes = new List<string>();
         var current = instruction;
         string? failure = null;
@@ -161,6 +162,7 @@ public sealed class ModelDebate
         var rounds = 0;
         var passed = false;
         var stoppedByUser = false;
+        var serviceDown = false;
 
         // 用户随时能发一句话；每次要开口问模型之前取一次，下一个说话的那一方就看得见。
         void TakeNotes() => Collect(drainNotes, notes);
@@ -247,11 +249,18 @@ public sealed class ModelDebate
 
                     var fixOwner = wrong;
 
-                    // 它还是绕开不写，就让判对的一方直接给一条 —— 总得有人把话说到点子上。
-                    if (ExtractPatch(fix).Count == 0)
+                    // 它绕开不写、或者只是把上一轮那句换个说法再交一遍，就让判对的一方来写 ——
+                    // 判错的那一方本来就锚在自己的判断上，重复提同一句是常态。
+                    var fixLines = ExtractPatch(fix);
+                    var unusable = fixLines.Count == 0 || fixLines.All(tried.Contains);
+
+                    if (unusable)
                     {
                         say(new DebateLine("系统",
-                            $"「{wrong.Name}」没给出可用的补丁，改让「{correct.Name}」写一条。", IsSystem: true));
+                            fixLines.Count == 0
+                                ? $"「{wrong.Name}」没给出可用的补丁，改让「{correct.Name}」写一条。"
+                                : $"「{wrong.Name}」这条已经试过、没用；改让「{correct.Name}」写一条能压住冲突的。",
+                            IsSystem: true));
 
                         TakeNotes();
 
@@ -264,6 +273,16 @@ public sealed class ModelDebate
                         say(new DebateLine(correct.Name, fix ?? "(没答上来)"));
 
                         fixOwner = correct;
+                    }
+
+                    if (lastDiagnosis is null && defense is null && reply is null && fix is null)
+                    {
+                        say(new DebateLine("系统",
+                            "这一轮的请求一个都没答上来（多半是限流、欠费或网络）—— 先停在这里，"
+                            + "把服务商修好再继续；继续跑只会把失败重复一遍。", IsSystem: true));
+
+                        serviceDown = true;
+                        break;
                     }
 
                     lastExchange = $"上一轮的交锋：\n【{correct.Name} · 诊断】{lastDiagnosis}"
@@ -307,12 +326,23 @@ public sealed class ModelDebate
 
                 foreach (var (who, text) in attempts)
                 {
-                    var lines = ExtractPatch(text);
+                var lines = ExtractPatch(text);
 
-                    if (lines.Count == 0)
+                if (lines.Count == 0)
+                    continue;
+
+                    if (lines.All(tried.Contains))
+                    {
+                        say(new DebateLine("系统",
+                            $"「{who.Name}」这条已经试过、没用，跳过。", IsSystem: true));
+
                         continue;
+                    }
 
-                    var merged = patch.Concat(lines).Distinct().ToList();
+                    foreach (var line in lines)
+                        tried.Add(line);
+
+                var merged = patch.Concat(lines).Distinct().ToList();
                     var trial = current + "\n" + string.Join("\n", lines);
 
                     say(new DebateLine("系统",
@@ -359,14 +389,26 @@ public sealed class ModelDebate
             patch = best.Patch;
             current = best.Trial;
 
-            failure = $"上一轮把「{string.Join(" ", added)}」加进去之后重判，还没对上"
-                      + $"（{a.Name} {Short(best.Results.Item1)}，{b.Name} {Short(best.Results.Item2)}）。"
+            failure = (added.Count == 0
+                          ? "上一轮没有新的句子（和已经试过的一样），重判还是没对上"
+                          : $"上一轮把「{string.Join(" ", added)}」加进去之后重判，还没对上")
+                      + $"（{a.Name} {Short(best.Results.Item1, withReason: true)}；"
+                      + $"{b.Name} {Short(best.Results.Item2, withReason: true)}）。"
                       + "换一条更直接、更通用的规则；一句不够就再给一条（会一起追加）。";
+
+            if (tried.Count > 0)
+            {
+                failure += "\n已经试过、没用的句子（不要换个说法再交一遍）：\n"
+                           + string.Join("\n", tried.Select(t => "· " + t));
+            }
+
+            failure += "\n如果禁令前面有一句更早的话正把这类页面放走（比如「中间页不拦」），"
+                       + "只加条件是不管用的 —— 要写一句优先级：「当……与……冲突时，以……为准」。";
 
             say(new DebateLine("系统", failure, IsSystem: true));
             }
 
-            if (passed || token.IsCancellationRequested)
+            if (passed || serviceDown || token.IsCancellationRequested)
                 break;
 
             if (unlimited)
@@ -411,10 +453,12 @@ public sealed class ModelDebate
         if (!passed)
         {
             say(new DebateLine("系统",
-                stoppedByUser
-                    ? $"✗ 你选择收工（已经跑了 {rounds} 轮）。下面这些句子是候选、没验证过，别直接依赖。"
-                    : $"✗ 试了 {rounds} 轮，还是没通过。下面这些句子是候选、没验证过，别直接依赖；"
-                      + "也可以考虑把判错的那家从链首挪走，或者换一个更强的模型放在前面。",
+                serviceDown
+                    ? $"✗ 服务商没答上来，停在第 {rounds} 轮。下面这些句子是候选、没验证过，别直接依赖。"
+                    : stoppedByUser
+                        ? $"✗ 你选择收工（已经跑了 {rounds} 轮）。下面这些句子是候选、没验证过，别直接依赖。"
+                        : $"✗ 试了 {rounds} 轮，还是没通过。下面这些句子是候选、没验证过，别直接依赖；"
+                          + "也可以考虑把判错的那家从链首挪走，或者换一个更强的模型放在前面。",
                 IsSystem: true));
 
             return new DebateOutcome(patch, false, rounds, failure);
@@ -448,10 +492,17 @@ public sealed class ModelDebate
                + (string.IsNullOrWhiteSpace(reason) ? "" : $"\n理由：{reason}");
     }
 
-    private static string Short(ModelCallResult? result) =>
-        result is null
-            ? "(没答上来)"
-            : $"正常「{Word(result.Violates)}」从严「{(result.StrictViolates is { } s ? Word(s) : "没给")}」";
+    private static string Short(ModelCallResult? result, bool withReason = false)
+    {
+        if (result is null)
+            return "(没答上来)";
+
+        var text = $"正常「{Word(result.Violates)}」从严「{(result.StrictViolates is { } s ? Word(s) : "没给")}」";
+
+        var reason = result.Reason ?? result.Message;
+
+        return withReason && !string.IsNullOrWhiteSpace(reason) ? $"{text}（理由：{reason}）" : text;
+    }
 
     private static string Word(bool violates) => violates ? "违规" : "不违规";
 
@@ -595,6 +646,9 @@ public sealed class ModelDebate
             1) 它把这一页看成了什么（它抓着什么作依据），漏掉了什么；
             2) 它为什么会漏 —— 是禁令没写清哪一类页面，还是它自己默认"这类页面不算"。
 
+            另外看一眼禁令：里面有没有和用户标准直接打架的句子（比如"中间页不拦""点进去才算"）——
+            如果有，那往往才是根因，直接指出来。
+
             最多 3 行，说具体的，不要客套，不要复述禁令。
             """;
     }
@@ -714,6 +768,8 @@ public sealed class ModelDebate
             - 针对你答辩里承认的那一步（或者对方回应里你接受的那一点）来写。
             - 规则必须通用：不写网址、不写这一页的标题、不写这条新闻/这个商品的名字。
             - 不评价对方、不评价禁令有没有自相矛盾、不复述禁令原文。
+            - 如果禁令里有一句更早的话正把这类页面放走（比如"中间页不拦""点进去才算"），
+              光加条件不管用 —— 要写一句优先级："当……与……冲突时，以……为准"。
             - 目标只有一个：下次遇到同类页面时，从严判断能判出「{Word(goal)}」，
               这样它会交给链上下一个模型（正常判断改不改都行）。
             """;

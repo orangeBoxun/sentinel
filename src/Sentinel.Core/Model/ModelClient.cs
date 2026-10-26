@@ -989,13 +989,14 @@ public sealed class ModelClient
             // 第三个元素是"从严判断"：没给就是 null（调用方当作"拿不准"处理）。
             var strict = array.Count > 2 ? ReadFlag(array[2]) : null;
 
-            if (!violates)
-                return new ModelCallResult(ModelCallOutcome.Answered, StrictViolates: strict);
+            // 原因两个方向都要留着：讨论里"它为什么说不违规"才是有用的信息。
+            // 以前只在判违规时保留，于是讨论只能看到一句"不违规"，没法对症下药。
+            var said = string.IsNullOrWhiteSpace(reason)
+                ? (violates ? "模型判定违规" : "模型判定不违规")
+                : reason.Trim();
 
-            // 说违规但没给原因：照样拦，只是没法告诉他为什么。
-            return new ModelCallResult(ModelCallOutcome.Answered, Violates: true,
-                Reason: string.IsNullOrWhiteSpace(reason) ? "模型判定违规" : reason.Trim(),
-                StrictViolates: strict);
+            return new ModelCallResult(ModelCallOutcome.Answered, Violates: violates,
+                Reason: said, StrictViolates: strict);
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
         {
