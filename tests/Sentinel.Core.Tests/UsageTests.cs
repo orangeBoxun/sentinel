@@ -89,9 +89,12 @@ public sealed class UsageTests : IDisposable
     public void 老版本按天存的记录_归到当天零点_两边数字对得上()
     {
         // 用户报的："柱状图 2 次、表格 6 次" —— 4 次来自上一版按天存的桶，按小时的图不认识。
+        // 日期用"今天"：Since(1) 和 Hourly() 都是相对当前时间的，写死某个日期会在跨天后失败。
+        var day = DateTime.Now.ToString("yyyy-MM-dd");
+
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         File.WriteAllText(_path,
-            "{\"2026-10-25\":{\"a\":{\"Requests\":4,\"Failures\":0,"
+            "{\"" + day + "\":{\"a\":{\"Requests\":4,\"Failures\":0,"
             + "\"PromptTokens\":40,\"CompletionTokens\":8,\"Reported\":4}}}");
 
         var store = new UsageStore(_path);

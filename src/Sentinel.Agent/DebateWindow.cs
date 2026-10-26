@@ -82,44 +82,19 @@ public sealed class DebateWindow : Window
     /// <summary>离屏渲染检查用：指定哪个模型显示在右边。</summary>
     public void SetRightSide(string? name) => _rightSide = name;
 
-    /// <summary>
-    /// 往剪贴板写文本。远程桌面、输入法、剪贴板管理器都可能正占着剪贴板，
-    /// 这时 OleSetClipboard 会抛 CLIPBRD_E_CANT_OPEN —— 在事件处理器里没接住的话，
-    /// 会一路炸回 RunAsync 的 catch（用户看到的就是"讨论出错了"，而且窗口卡在那儿）。
-    /// 所以这里短间隔重试几次，失败就返回 false，由调用处提示。
-    /// </summary>
-    private static bool TryCopy(string text)
+    /// <summary>后台线程写剪贴板 —— 别在 UI 线程上重试，那会把窗口卡住。成功返回 null。</summary>
+    private static Task<string?> CopyAsync(string text) =>
+        Task.Run(() => ClipboardWriter.SetText(text));
+
+    private async Task CopyOrWarnAsync(string text, string what)
     {
-        if (string.IsNullOrEmpty(text))
-            return false;
+        var error = await CopyAsync(text);
 
-        // 重试别太多：WPF 内部本来就会重试，外面再叠一层只会让"卡一下"变成"卡几秒"。
-        for (var i = 0; i < 3; i++)
-        {
-            try
-            {
-                // copy: true —— 程序关了以后剪贴板里还在。
-                Clipboard.SetDataObject(text, true);
-                return true;
-            }
-            catch (Exception)
-            {
-                Thread.Sleep(50);
-            }
-        }
-
-        return false;
+        Append(error is null
+            ? new DebateLine("系统", $"已复制{what}。", IsSystem: true)
+            : new DebateLine("系统", $"复制{what}失败：{error}", IsSystem: true));
     }
 
-    private void CopyOrWarn(string text, string what)
-    {
-        if (TryCopy(text))
-            return;
-
-        Append(new DebateLine("系统",
-            $"复制{what}失败：剪贴板被别的程序占着（远程桌面、输入法、剪贴板管理器都可能）。稍后再点一次。",
-            IsSystem: true));
-    }
 
     private readonly Button _start = new() { Content = "开始讨论", Padding = new Thickness(18, 6, 18, 6) };
     private readonly Button _stop = new()
@@ -165,8 +140,9 @@ public sealed class DebateWindow : Window
 
         inputs.Children.Add(new TextBlock
         {
-            Text = "让两个模型各自判一次，按你填的标准找出会\"有把握地判死\"的那一方：另一方先指出它错在哪，"
-                   + "它照着写补丁 —— 补丁会被真的加进禁令、重新判这一页，判不对就继续。"
+            Text = "让两个模型各自判一次，按你填的标准找出会\"有把握地判死\"的那一方："
+                   + "另一方先指出它漏在哪，它答辩、对方回应，最后它写补丁 —— "
+                   + "补丁会被真的加进禁令、重新判这一页，判不对就继续。"
                    + "按你选的间隔停下来问你；下面的输入框随时能发一句话，下一个说话的模型会看到。",
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 10),
@@ -208,7 +184,7 @@ public sealed class DebateWindow : Window
         inputs.Children.Add(new TextBlock
         {
             Text = "开始时会现读一次所选窗口的内容（读到什么，日志第一行会写出来）。"
-                   + "每轮要发 5 次左右请求，按上面的间隔停下来问你，中途可以点「停止」。",
+                   + "每轮要发 5~7 次请求，按上面的间隔停下来问你，中途可以点「停止」。",
             TextWrapping = TextWrapping.Wrap,
             Foreground = (System.Windows.Media.Brush)Application.Current.FindResource("TextSecondary"),
             Margin = new Thickness(0, 10, 0, 0),
@@ -266,11 +242,11 @@ public sealed class DebateWindow : Window
                 e.Handled = true;
             }
         };
-        _copy.Click += (_, _) => CopyOrWarn(_transcript.ToString(), "讨论记录");
-        _copyPatch.Click += (_, _) =>
+        _copy.Click += async (_, _) => await CopyOrWarnAsync(_transcript.ToString(), "讨论记录");
+        _copyPatch.Click += async (_, _) =>
         {
             if (_patch.Length > 0)
-                CopyOrWarn(_patch, "补丁");
+                await CopyOrWarnAsync(_patch, "补丁");
         };
         _close.Click += (_, _) => Close();
         Closed += (_, _) => StopRun();
@@ -621,14 +597,23 @@ public sealed class DebateWindow : Window
                 "保存被拒绝", MessageBoxButton.OK, MessageBoxImage.Warning);
         };
 
-        copy.Click += (_, _) =>
+        copy.Click += async (_, _) =>
         {
-            if (TryCopy(text))
+            copy.IsEnabled = false;
+
+            var error = await CopyAsync(text);
+
+            copy.IsEnabled = true;
+
+            if (error is null)
+            {
+                copy.Content = "已复制";
                 return;
+            }
 
             MessageBox.Show(dialog,
-                "剪贴板被别的程序占着（远程桌面、输入法、剪贴板管理器都可能）。"
-                + "稍后再点一次，或者直接在上面那个框里选中文字、按 Ctrl+C。",
+                error + Environment.NewLine + Environment.NewLine
+                + "也可以直接在上面那个框里选中文字、按 Ctrl+C。",
                 "没复制上", MessageBoxButton.OK, MessageBoxImage.Warning);
         };
         close.Click += (_, _) => dialog.Close();

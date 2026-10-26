@@ -184,9 +184,10 @@ public sealed class ModelDebate
                 if (correct is not null && wrong is not null && wrongResult is not null && goal is { } mark)
                 {
                     say(new DebateLine("系统",
-                        $"第 {round} 轮：「{correct.Name}」先说它漏在哪，再让「{wrong.Name}」答辩，"
-                        + "两边把话说完，最后看重新判这一页的结果。", IsSystem: true));
+                        $"第 {round} 轮：诊断 → 答辩 → 回应 → 写补丁。"
+                        + "先让两边把话说清楚，再看重新判这一页的结果。", IsSystem: true));
 
+                    // 1) 判对的一方指出漏在哪
                     TakeNotes();
 
                     lastDiagnosis = await AskAsync(
@@ -197,19 +198,56 @@ public sealed class ModelDebate
 
                     say(new DebateLine(correct.Name, lastDiagnosis ?? "(没答上来)"));
 
+                    // 2) 判错的一方答辩：必须引用这一页的原文、说清按禁令哪一句得出的结论。
+                    //    这一步单独问、单独显示 —— 和写补丁挤在一起时，它只会写"我漏了"然后交差。
+                    TakeNotes();
+
+                    var defense = await AskAsync(
+                        wrong,
+                        DefendPrompt(wrong, wrongResult, correct, correctResult!, instruction, page, mark,
+                            lastDiagnosis, notes, lastExchange, insist: false),
+                        token).ConfigureAwait(false);
+
+                    if (string.IsNullOrWhiteSpace(defense) || defense.Trim().Length < 30)
+                    {
+                        say(new DebateLine("系统",
+                            $"「{wrong.Name}」没说清自己当时是怎么判的，再问一次。", IsSystem: true));
+
+                        TakeNotes();
+
+                        defense = await AskAsync(
+                            wrong,
+                            DefendPrompt(wrong, wrongResult, correct, correctResult!, instruction, page, mark,
+                                lastDiagnosis, notes, lastExchange, insist: true),
+                            token).ConfigureAwait(false);
+                    }
+
+                    say(new DebateLine(wrong.Name, defense ?? "(没答上来)"));
+
+                    // 3) 判对的一方逐条回应答辩
+                    TakeNotes();
+
+                    var reply = await AskAsync(
+                        correct,
+                        ReplyPrompt(correct, wrong, lastDiagnosis, defense, notes),
+                        token).ConfigureAwait(false);
+
+                    say(new DebateLine(correct.Name, reply ?? "(没答上来)"));
+
+                    // 4) 现在再让它写补丁 —— 这一轮该说的都说了。
                     TakeNotes();
 
                     var fix = await AskAsync(
                         wrong,
                         FixPrompt(wrong, wrongResult, correct, correctResult!, instruction, page, mark,
-                            lastDiagnosis, failure, notes, lastExchange),
+                            lastDiagnosis, defense, reply, failure, notes, lastExchange),
                         token).ConfigureAwait(false);
 
                     say(new DebateLine(wrong.Name, fix ?? "(没答上来)"));
 
                     var fixOwner = wrong;
 
-                    // 判错的一方要是又绕开不写，就让判对的一方直接给一条 —— 总得有人把话说到点子上。
+                    // 它还是绕开不写，就让判对的一方直接给一条 —— 总得有人把话说到点子上。
                     if (ExtractPatch(fix).Count == 0)
                     {
                         say(new DebateLine("系统",
@@ -220,28 +258,17 @@ public sealed class ModelDebate
                         fix = await AskAsync(
                             correct,
                             FixPrompt(correct, correctResult!, wrong, wrongResult, instruction, page, mark,
-                                lastDiagnosis, failure, notes, lastExchange),
+                                lastDiagnosis, defense, reply, failure, notes, lastExchange),
                             token).ConfigureAwait(false);
 
                         say(new DebateLine(correct.Name, fix ?? "(没答上来)"));
 
                         fixOwner = correct;
                     }
-                    else
-                    {
-                        // 让它把话说完：判对的一方要正面回应自辩，而不是各说各话。
-                        TakeNotes();
 
-                        var reply = await AskAsync(
-                            correct,
-                            ReplyPrompt(correct, wrong, lastDiagnosis, fix, notes),
-                            token).ConfigureAwait(false);
-
-                        say(new DebateLine(correct.Name, reply ?? "(没答上来)"));
-
-                        lastExchange = $"上一轮的交锋：\n【{wrong.Name}】{fix}"
-                                       + (reply is null ? "" : $"\n【{correct.Name}】{reply}");
-                    }
+                    lastExchange = $"上一轮的交锋：\n【{correct.Name} · 诊断】{lastDiagnosis}"
+                                   + $"\n【{wrong.Name} · 答辩】{defense}"
+                                   + (reply is null ? "" : $"\n【{correct.Name} · 回应】{reply}");
 
                     attempts = new List<(ModelProvider, string?)> { (fixOwner, fix) };
                 }
@@ -572,22 +599,69 @@ public sealed class ModelDebate
             """;
     }
 
-    /// <summary>判对的一方正面回应自辩 —— 让它把话说完，而不是各说各话。</summary>
+    /// <summary>
+    /// 判错的一方答辩。**单独问一次**：和写补丁挤在同一条消息里时，它只会回一句"我漏了"就交差 ——
+    /// 那样用户和另一个模型都看不到它当时的推理，"为什么错"根本无从谈起。
+    /// </summary>
+    private static string DefendPrompt(
+        ModelProvider self,
+        ModelCallResult own,
+        ModelProvider other,
+        ModelCallResult otherResult,
+        string instruction,
+        string page,
+        bool goal,
+        string? diagnosis,
+        IReadOnlyList<string> notes,
+        string? exchange,
+        bool insist)
+    {
+        var extra = Notes(notes);
+        var history = History(exchange);
+
+        var push = insist
+            ? "\n上一段太短或者没按要求回答。这次必须引用这一页里的具体字样，并说清你按禁令的哪一句得出结论。\n"
+            : "";
+
+        return $"""
+            禁令（用户写给自己看的）：
+            {instruction}
+
+            {page}
+            {extra}
+            你刚才的判断：{Short(own)}
+            另一个模型（{other.Name}）的判断：{Short(otherResult)}
+            用户自己认为这页「{Word(goal)}」—— 按这个标准，你这一方漏了。
+
+            {other.Name} 的诊断：
+            {diagnosis ?? "(没答)"}
+            {history}{push}
+            现在轮到你说话。不要写补丁，也不要只回一句"我漏了"。
+
+            按顺序回答，最多 5 行：
+            1) 你当时是根据这一页的什么内容判的？引用原文（搜索词、标题、摘要里的具体字样），
+               再说你是按禁令的哪一句得出这个结论的；
+            2) 你不同意诊断的哪一点？如果确实不同意，指出它具体错在哪；
+               如果同意，说清是哪一步改变了你的判断 —— 是没看到那段文字，还是看到了但判断它不算。
+            """;
+    }
+
+    /// <summary>判对的一方正面回应答辩 —— 让它把话说完，而不是各说各话。</summary>
     private static string ReplyPrompt(
         ModelProvider correct,
         ModelProvider wrong,
         string? diagnosis,
-        string? fix,
+        string? defense,
         IReadOnlyList<string> notes) =>
         $"""
-         「{wrong.Name}」听了你的诊断之后这样说（后面是它给的补丁）：
-         {fix ?? "(没答上来)"}
+         「{wrong.Name}」听了你的诊断之后这样答辩：
+         {defense ?? "(没答上来)"}
 
          你刚才的诊断：
          {diagnosis ?? "(没答)"}
          {Notes(notes)}
-         请逐条回应它的自辩，最多 3 行：哪些理由站不住、为什么；如果它说的对，就直接承认。
-         不要写新补丁，不要复述禁令。
+         请逐条回应，最多 3 行：哪条理由站不住、为什么；它说得对就直接承认。
+         不要写补丁，不要复述禁令。
          """;
 
     /// <summary>让判错的一方（或判对的一方替它）写补丁：一条能直接加进禁令的通用规则。</summary>
@@ -600,14 +674,19 @@ public sealed class ModelDebate
         string page,
         bool goal,
         string? diagnosis,
+        string? defense,
+        string? reply,
         string? failure,
         IReadOnlyList<string> notes,
         string? exchange)
     {
         var last = string.IsNullOrWhiteSpace(failure) ? "" : "\n上一轮的验证结果：\n" + failure + "\n";
-        var cross = string.IsNullOrWhiteSpace(diagnosis) ? "" : "\n另一个模型指出的问题：\n" + diagnosis + "\n";
         var extra = Notes(notes);
         var history = History(exchange);
+
+        var cross = (string.IsNullOrWhiteSpace(diagnosis) ? "" : "\n对方的诊断：\n" + diagnosis + "\n")
+                    + (string.IsNullOrWhiteSpace(defense) ? "" : "\n你的答辩：\n" + defense + "\n")
+                    + (string.IsNullOrWhiteSpace(reply) ? "" : "\n对方的回应：\n" + reply + "\n");
 
         // 正常情况下是漏掉的那家自己写；它绕开不写时，会让兜住的那家替它写。
         var selfIsWrong = !Catches(own, goal);
@@ -617,8 +696,6 @@ public sealed class ModelDebate
               + "等于有把握地定论，链上没人再兜。"
             : $"用户自己认为这页「{Word(goal)}」—— 你这一方会交给下一个（或本来就对）；"
               + $"漏掉这一页的是「{other.Name}」，你替它写这条补丁。";
-
-        var first = selfIsWrong ? "你这一步为什么会漏" : $"「{other.Name}」漏在哪一步";
 
         return $"""
             禁令（现在这一版；补丁会被逐字追加到后面，用来重新判断）：
@@ -631,13 +708,10 @@ public sealed class ModelDebate
             {blame}
             {cross}{last}
             {history}
-            第一段（最多 3 行）：{first}。
-            要是你不认同那个诊断，就把它站不住的地方说清楚（这是在讨论，不是认错比赛）；
-            说清了也仍然要给下面那条补丁 —— 用户的标准摆在那儿，这类页面不能漏。
-
-            第二段：以「补丁：」开头，后面最多 3 行，每行一句能直接加进禁令的规则。
+            现在写补丁：以「补丁：」开头，后面最多 3 行，每行一句能直接加进禁令的规则。
 
             硬性要求：
+            - 针对你答辩里承认的那一步（或者对方回应里你接受的那一点）来写。
             - 规则必须通用：不写网址、不写这一页的标题、不写这条新闻/这个商品的名字。
             - 不评价对方、不评价禁令有没有自相矛盾、不复述禁令原文。
             - 目标只有一个：下次遇到同类页面时，从严判断能判出「{Word(goal)}」，

@@ -37,6 +37,16 @@ public class DebateTests
 
         public string Diagnosis { get; set; } = "它把搜索结果页当成了中间页，没看搜索词和结果标题。";
 
+        public string Defense { get; set; } =
+            "我当时的依据是标题和摘要：只有结果列表、没有播放内容，所以按禁令里“中间页不算浏览内容”放过了。";
+
+        /// <summary>前几次答辩只回一句短话（模拟"压根不辩驳"）。</summary>
+        public int ShortDefenses { get; set; }
+
+        public int DefendCalls { get; private set; }
+
+        public string Reply { get; set; } = "它说的“中间页”站不住：摘要已经是完整的新闻内容，不是在找资料。";
+
         public string Fix { get; set; } =
             "我漏在没把搜索词算进判断。\n补丁：\n- 搜索页只要搜索词或结果标题指向娱乐、热点新闻，就从严判违规。";
 
@@ -78,7 +88,16 @@ public class DebateTests
             {
                 text = Diagnosis;
             }
-            else if (body.Contains("第一段（最多 3 行）", StringComparison.Ordinal))
+            else if (body.Contains("现在轮到你说话", StringComparison.Ordinal))
+            {
+                DefendCalls++;
+                text = DefendCalls <= ShortDefenses ? "我漏了。" : Defense;
+            }
+            else if (body.Contains("听了你的诊断之后这样答辩", StringComparison.Ordinal))
+            {
+                text = Reply;
+            }
+            else if (body.Contains("现在写补丁", StringComparison.Ordinal))
             {
                 text = model == "a" ? Fix : Proposal;
             }
@@ -155,13 +174,45 @@ public class DebateTests
         Assert.Contains("只做诊断", handler.Calls[2].Body);
         Assert.Contains("用户自己认为这页「违规」", handler.Calls[2].Body);
 
-        // 判错的一家拿到了完整诊断。
-        Assert.Contains("没看搜索词", handler.Calls[3].Body);
-        Assert.Contains("第一段（最多 3 行）", handler.Calls[3].Body);
+        // 判错的一家单独答辩：要求它引用原文、说清按禁令哪一句判的。
+        Assert.Equal("a", handler.Calls[3].Model);
+        Assert.Contains("现在轮到你说话", handler.Calls[3].Body);
+        Assert.Contains("引用原文", handler.Calls[3].Body);
+        Assert.DoesNotContain("补丁：", handler.Calls[3].Body.Split("现在轮到你说话")[1]);
 
-        // 自辩之后，判对的一方要正面回应 —— 让它把话说完，而不是各说各话。
+        // 答辩之后，判对的一方要正面回应 —— 让它把话说完，而不是各说各话。
         Assert.Equal("b", handler.Calls[4].Model);
-        Assert.Contains("听了你的诊断之后这样说", handler.Calls[4].Body);
+        Assert.Contains("听了你的诊断之后这样答辩", handler.Calls[4].Body);
+
+        // 最后才是写补丁，而且写的时候它自己的答辩和对方的回应都在。
+        Assert.Equal("a", handler.Calls[5].Model);
+        Assert.Contains("现在写补丁", handler.Calls[5].Body);
+        Assert.Contains("中间页不算浏览内容", handler.Calls[5].Body);
+        Assert.Contains("摘要已经是完整的新闻内容", handler.Calls[5].Body);
+    }
+
+    [Fact]
+    public async Task 答辩只回一句我漏了会被再问一次()
+    {
+        var handler = new ScriptedHandler { Patched = _ => "[false, \"还是漏\", false]", ShortDefenses = 1 };
+
+        var lines = new List<DebateLine>();
+        var debate = new ModelDebate(new ModelClient(new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) }));
+
+        await debate.RunAsync(
+            Provider("a"), Provider("b"),
+            "禁止与学习工作无关的浏览", Snapshot(),
+            "违规", "我在查资料",
+            line => lines.Add(line),
+            CancellationToken.None,
+            _ => Task.FromResult(new DebateCheckpoint(false)),
+            roundsPerBatch: 1);
+
+        Assert.Equal(2, handler.DefendCalls);
+        Assert.Contains(lines, l => l.IsSystem && l.Text.Contains("没说清自己当时是怎么判的"));
+
+        // 第二次问的时候会点明"必须引用具体字样"。
+        Assert.Contains("上一段太短", handler.Calls[4].Body);
     }
 
     [Fact]
@@ -174,12 +225,12 @@ public class DebateTests
         Assert.Single(outcome.Patch);
 
         // 验证用的那次判定，提示词里必须出现补丁那句话。
-        Assert.Contains("就从严判违规", handler.Calls[5].Body);
         Assert.Contains("就从严判违规", handler.Calls[6].Body);
+        Assert.Contains("就从严判违规", handler.Calls[7].Body);
 
         // 而且不带讨论里的任何内容：判定提示词里不该出现"诊断""自辩"这些东西。
-        Assert.DoesNotContain("听了你的诊断", handler.Calls[5].Body);
-        Assert.DoesNotContain("另一个模型", handler.Calls[5].Body);
+        Assert.DoesNotContain("听了你的诊断", handler.Calls[6].Body);
+        Assert.DoesNotContain("另一个模型", handler.Calls[6].Body);
     }
 
     [Fact]
@@ -194,7 +245,7 @@ public class DebateTests
         Assert.Equal(3, outcome.Rounds);
 
         // 每轮：诊断 + 自辩/补丁 + 回应 + 两次验证；外加最开始两次独立判断。
-        Assert.Equal(17, calls.Calls.Count);
+        Assert.Equal(20, calls.Calls.Count);
 
         Assert.Contains(lines, l => l.IsSystem && l.Text.Contains("还没对上"));
         Assert.Contains(lines, l => l.IsSystem && l.Text.Contains("没验证过"));
@@ -228,8 +279,8 @@ public class DebateTests
         Assert.Equal(6, outcome!.Rounds);
         Assert.False(outcome.Verified);
 
-        // 第二批的第一条提示词里就要能看到补充信息（前 17 次是第一批）。
-        Assert.Contains("这一页是我在查资料，不是摸鱼", handler.Calls[17].Body);
+        // 第二批的第一条提示词里就要能看到补充信息（前 20 次是第一批）。
+        Assert.Contains("这一页是我在查资料，不是摸鱼", handler.Calls[20].Body);
 
         Assert.Contains(lines, l => l.IsSystem && l.Text.Contains("你补充的信息"));
         Assert.Contains(lines, l => l.IsSystem && l.Text.Contains("你选择收工"));
@@ -272,7 +323,7 @@ public class DebateTests
         Assert.True(outcome!.Verified);
 
         // a b（判）→ b（诊断）→ a（没给）→ b 兜底 → a b（验证）
-        Assert.Equal(new[] { "a", "b", "b", "a", "b", "a", "b" }, calls.Calls.Select(c => c.Model));
+        Assert.Equal(new[] { "a", "b", "b", "a", "b", "a", "b", "a", "b" }, calls.Calls.Select(c => c.Model));
     }
 
     [Fact]

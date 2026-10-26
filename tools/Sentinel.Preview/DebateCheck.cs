@@ -56,13 +56,16 @@ internal static class DebateCheck
         debate.Append(new DebateLine("DeepSeek",
             "正常「违规」从严「违规」（一致 → 会定论）\n理由：知乎搜索热点新闻，与学习工作无关"));
         debate.Append(new DebateLine("系统",
-            "第 1 轮：「DeepSeek」先说它漏在哪，再让「智谱」答辩，两边把话说完，最后看重新判这一页的结果。",
+            "第 1 轮：诊断 → 答辩 → 回应 → 写补丁。先让两边把话说清楚，再看重新判这一页的结果。",
             IsSystem: true));
         debate.Append(new DebateLine("DeepSeek",
             "它把搜索结果页当成了中间页，没看搜索词和结果标题 —— 标题已经全是同一个热点事件了。"));
         debate.Append(new DebateLine("智谱",
-            "第一段：我认为搜索页本身不该按内容判，用户可能只是在找资料。\n"
-            + "第二段：补丁：\n- 搜索页只要搜索词或结果标题指向娱乐、热点新闻，就从严判违规。"));
+            "我当时的依据是标题和摘要：只有结果列表、没有播放内容，按禁令里「中间页不算浏览内容」放过了。"));
+        debate.Append(new DebateLine("DeepSeek",
+            "你的「中间页」站不住：摘要已经是完整的新闻内容，不是在找资料；搜的就是这个热点本身。"));
+        debate.Append(new DebateLine("智谱",
+            "补丁：\n- 搜索页只要搜索词或结果标题指向娱乐、热点新闻，就从严判违规。"));
         debate.Append(new DebateLine("系统",
             "  用改过的禁令 + 这一页，重新走一次监控的判断（不带讨论里的任何内容）："
             + "智谱 正常「不违规」从严「违规」；DeepSeek 正常「违规」从严「违规」", IsSystem: true));

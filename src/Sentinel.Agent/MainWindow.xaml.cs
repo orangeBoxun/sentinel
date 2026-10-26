@@ -830,18 +830,15 @@ public partial class MainWindow : Window
             : $"解锁保护：{_state.UnlockStatus ?? "未配置"} —— 现在还不需要令牌。";
     }
 
-    private void CopyUnlockRequest_Click(object sender, RoutedEventArgs e)
+    private async void CopyUnlockRequest_Click(object sender, RoutedEventArgs e)
     {
-        try
-        {
-            Clipboard.SetText(UnlockRequestText.Text);
-            UnlockPanelError.Text = "解锁码已复制。" + SigningHint;
-        }
-        catch (Exception ex)
-        {
-            // The clipboard is shared with every other process and can refuse at any time.
-            UnlockPanelError.Text = $"复制失败，请手动选中复制：{ex.Message}";
-        }
+        // The clipboard is shared with every other process and can refuse at any time; do the
+        // retrying off the UI thread so a busy clipboard can't freeze the window.
+        var error = await Task.Run(() => ClipboardWriter.SetText(UnlockRequestText.Text));
+
+        UnlockPanelError.Text = error is null
+            ? "解锁码已复制。" + SigningHint
+            : $"复制失败，请手动选中复制：{error}";
     }
 
     // ------------------------------------------------------------------ 开启解锁保护

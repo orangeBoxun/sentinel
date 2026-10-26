@@ -178,6 +178,16 @@ public partial class App : Application
             return;
         }
 
+        // 剪贴板写入的自检：OLE 那条路在某些机器上一直失败，这里验的是 Win32 那条。
+        if (e.Args.Length >= 2 && e.Args[0] == "--clip-check")
+        {
+            var error = Sentinel.Platform.ClipboardWriter.SetText(e.Args[1]);
+
+            Console.WriteLine(error ?? "ok");
+            Shutdown(error is null ? 0 : 1);
+            return;
+        }
+
         // 「大语言模型」这一页整条路：添加 → 填 → 取列表 → 保存 → 回到列表。
         if (e.Args.Length >= 2 && e.Args[0] == "--debate-check")
         {
