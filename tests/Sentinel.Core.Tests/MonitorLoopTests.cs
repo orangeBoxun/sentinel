@@ -623,7 +623,7 @@ public class MonitorLoopTests
 
         public LocalSupervisor(ModelVerdict verdict) => _verdict = verdict;
 
-        public ModelVerdict Lookup(string ruleId, ContentSnapshot snapshot) => _verdict;
+        public ModelVerdict Lookup(string ruleId, string instruction, ContentSnapshot snapshot) => _verdict;
 
         public void Request(string ruleId, string instruction, ContentSnapshot snapshot) { }
 

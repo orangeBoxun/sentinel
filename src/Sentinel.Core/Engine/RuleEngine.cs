@@ -78,16 +78,16 @@ public sealed class RuleEngine : IJudge
         if (_models is null)
             return null;   // 没接监督，这条规则当它不存在
 
-        var verdict = _models.Lookup(rule.Id, snapshot);
+        // 规则的 Patterns 在这一支里不是匹配式，而是"我要禁止自己看什么"那句话。
+        var instruction = string.Join("\n", rule.Match.Patterns);
+
+        var verdict = _models.Lookup(rule.Id, instruction, snapshot);
 
         if (verdict.IsBlocked)
             return Verdict.Block(rule.Id, verdict.Reason ?? "模型判定违规", rule.PolicyId);
 
         if (verdict.Kind == ModelVerdictKind.Unknown)
-        {
-            // 规则的 Patterns 在这一支里不是匹配式，而是"我要禁止自己看什么"那句话。
-            _models.Request(rule.Id, string.Join("\n", rule.Match.Patterns), snapshot);
-        }
+            _models.Request(rule.Id, instruction, snapshot);
 
         return null;
     }

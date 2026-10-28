@@ -3769,6 +3769,50 @@ public partial class MainWindow : Window
             ?? matches.FirstOrDefault();
     }
 
+    private void ForgetModelVerdict_Click(object sender, RoutedEventArgs e)
+    {
+        if (DiagModelTargetPicker.SelectedItem is not Target target
+            || DiagModelWindowPicker.SelectedItem is not Choice<WindowRef> choice)
+        {
+            DiagModelBox.Text = "先选一个目标和窗口。";
+            return;
+        }
+
+        if (_state.Monitor.ModelSupervisor is not { } supervisor)
+        {
+            DiagModelBox.Text = "监控没在跑 —— 没有缓存着的判定可清。";
+            return;
+        }
+
+        var rule = target.Rules
+            .Where(r => r.Enabled && r.Match.Type == MatchKind.Model)
+            .OrderByDescending(r => r.Priority)
+            .FirstOrDefault();
+
+        if (rule is null)
+        {
+            DiagModelBox.Text = "这个目标上一条「模型监督」规则都没有。";
+            return;
+        }
+
+        ContentSnapshot? snapshot;
+
+        using (var reader = new UiaContentReader())
+            snapshot = reader.Read(choice.Value, target.Reader);
+
+        if (snapshot is null)
+        {
+            DiagModelBox.Text = "读不到这个窗口的内容 —— 先确认「测试读取」那边能读到。";
+            return;
+        }
+
+        supervisor.Invalidate(rule.Id, string.Join("\n", rule.Match.Patterns), snapshot);
+
+        DiagModelBox.Text = $"已清掉「{choice.Value.MainWindowTitle}」在监控里缓存着的判定。\n"
+                            + "下一轮（通常 1 秒内）监控会拿现在的禁令重新问一次；"
+                            + "想知道它这次怎么判，点「测一次模型监督」。";
+    }
+
     private async void RunModelDiagnose_Click(object sender, RoutedEventArgs e)
     {
         if (DiagModelTargetPicker.SelectedItem is not Target target)
@@ -4021,7 +4065,7 @@ public partial class MainWindow : Window
             // 第 5 步说的是**监控手上那条**，不是刚才问出来的那条 —— 它可能是另一个时刻、
             // 甚至另一份内容的判定（同一个地址 60 秒内不重问）。所以要把它是哪儿来的说清楚，
             // 否则"测试说不违规、监控说违规"看起来就像这套东西在乱判。
-            var held = supervisor.Explain(rule.Id, snapshot);
+            var held = supervisor.Explain(rule.Id, instruction, snapshot);
 
             report.Add($"5. 监控现在记着的判定：{DescribeVerdict(held.Verdict)}"
                        + $"（{held.How}"

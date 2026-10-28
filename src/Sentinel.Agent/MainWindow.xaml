@@ -1220,6 +1220,9 @@
                                             Margin="8,0,0,0" Click="RefreshDiagWindows_Click" />
                                     <Button Style="{StaticResource ToolIconButton}" Tag="{StaticResource IconCheck}"
                                             Content="模型讨论…" Margin="8,0,0,0" Click="OpenDebate_Click" />
+                                    <Button Style="{StaticResource ToolIconButton}" Tag="{StaticResource IconTrash}"
+                                            Content="清掉旧判定" Margin="8,0,0,0" Click="ForgetModelVerdict_Click"
+                                            ToolTip="把这一页在监控里缓存着的判定扔掉，下一轮重新问一次" />
                                 </WrapPanel>
 
                             <TextBox x:Name="DiagModelBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"

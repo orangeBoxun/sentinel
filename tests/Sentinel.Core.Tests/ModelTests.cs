@@ -723,7 +723,7 @@ public class ModelTests
         var supervisor = ChainSupervisor(config, handler);
 
         supervisor.Request("r", "禁令", Snapshot());
-        await WaitUntil(() => supervisor.Lookup("r", Snapshot()).Kind == ModelVerdictKind.Blocked);
+        await WaitUntil(() => supervisor.Lookup("r", "禁令", Snapshot()).Kind == ModelVerdictKind.Blocked);
 
         Assert.Equal(new[] { "cheap" }, handler.Asked);   // 贵的那个一次都没被调用
     }
@@ -738,7 +738,7 @@ public class ModelTests
         var supervisor = ChainSupervisor(config, handler);
 
         supervisor.Request("r", "禁令", Snapshot());
-        await WaitUntil(() => supervisor.Lookup("r", Snapshot()).Kind == ModelVerdictKind.Allowed);
+        await WaitUntil(() => supervisor.Lookup("r", "禁令", Snapshot()).Kind == ModelVerdictKind.Allowed);
 
         Assert.Equal(new[] { "cheap" }, handler.Asked);   // 贵的那个一次都没被调用
     }
@@ -756,7 +756,7 @@ public class ModelTests
         var supervisor = ChainSupervisor(config, handler);
 
         supervisor.Request("r", "禁令", Snapshot());
-        await WaitUntil(() => supervisor.Lookup("r", Snapshot()).Kind == ModelVerdictKind.Blocked);
+        await WaitUntil(() => supervisor.Lookup("r", "禁令", Snapshot()).Kind == ModelVerdictKind.Blocked);
 
         Assert.Equal(new[] { "cheap", "expensive" }, handler.Asked);
     }
@@ -774,7 +774,7 @@ public class ModelTests
         var supervisor = ChainSupervisor(config, handler);
 
         supervisor.Request("r", "禁令", Snapshot());
-        await WaitUntil(() => supervisor.Lookup("r", Snapshot()).Kind == ModelVerdictKind.Allowed);
+        await WaitUntil(() => supervisor.Lookup("r", "禁令", Snapshot()).Kind == ModelVerdictKind.Allowed);
 
         Assert.Equal(2, handler.Asked.Count);
     }
@@ -793,7 +793,7 @@ public class ModelTests
         var supervisor = ChainSupervisor(config, handler);
 
         supervisor.Request("r", "禁令", Snapshot());
-        await WaitUntil(() => supervisor.Lookup("r", Snapshot()).Kind == ModelVerdictKind.Allowed);
+        await WaitUntil(() => supervisor.Lookup("r", "禁令", Snapshot()).Kind == ModelVerdictKind.Allowed);
 
         Assert.Equal(new[] { "only" }, handler.Asked);
     }
@@ -809,7 +809,7 @@ public class ModelTests
         var supervisor = ChainSupervisor(config, handler);
 
         supervisor.Request("r", "禁令", Snapshot());
-        await WaitUntil(() => supervisor.Lookup("r", Snapshot()).Kind == ModelVerdictKind.Blocked);
+        await WaitUntil(() => supervisor.Lookup("r", "禁令", Snapshot()).Kind == ModelVerdictKind.Blocked);
 
         Assert.Equal(new[] { "cheap", "expensive" }, handler.Asked);
     }
@@ -825,7 +825,7 @@ public class ModelTests
         var supervisor = ChainSupervisor(config, handler);
 
         supervisor.Request("r", "禁令", Snapshot());
-        await WaitUntil(() => supervisor.Lookup("r", Snapshot()).Kind == ModelVerdictKind.Allowed);
+        await WaitUntil(() => supervisor.Lookup("r", "禁令", Snapshot()).Kind == ModelVerdictKind.Allowed);
 
         // 换成更严格的那个模型
         config.ModelChain = new List<string> { "strict" };
@@ -840,10 +840,10 @@ public class ModelTests
         });
 
         // 同一份内容：必须重新问，而不是沿用旧结论
-        Assert.Equal(ModelVerdictKind.Unknown, supervisor.Lookup("r", Snapshot()).Kind);
+        Assert.Equal(ModelVerdictKind.Unknown, supervisor.Lookup("r", "禁令", Snapshot()).Kind);
 
         supervisor.Request("r", "禁令", Snapshot());
-        await WaitUntil(() => supervisor.Lookup("r", Snapshot()).Kind == ModelVerdictKind.Blocked);
+        await WaitUntil(() => supervisor.Lookup("r", "禁令", Snapshot()).Kind == ModelVerdictKind.Blocked);
 
         Assert.Equal("strict", handler.Asked[^1]);
     }
@@ -921,10 +921,10 @@ public class ModelTests
         var supervisor = ChainSupervisor(config, handler);
 
         supervisor.Request("r", "禁令", Snapshot());
-        await WaitUntil(() => supervisor.Lookup("r", Snapshot()).Kind == ModelVerdictKind.Blocked);
+        await WaitUntil(() => supervisor.Lookup("r", "禁令", Snapshot()).Kind == ModelVerdictKind.Blocked);
 
         // 另一个模型判出来了，所以判定照常生效
-        Assert.Equal(ModelVerdictKind.Blocked, supervisor.Lookup("r", Snapshot()).Kind);
+        Assert.Equal(ModelVerdictKind.Blocked, supervisor.Lookup("r", "禁令", Snapshot()).Kind);
 
         // 同时，稳定的那个连不上 → 进入提醒状态
         await WaitUntil(() => supervisor.BlockingIssue is not null);
@@ -940,7 +940,7 @@ public class ModelTests
         var supervisor = ChainSupervisor(config, handler);
 
         supervisor.Request("r", "禁令", Snapshot());
-        await WaitUntil(() => supervisor.Lookup("r", Snapshot()).Kind == ModelVerdictKind.Allowed);
+        await WaitUntil(() => supervisor.Lookup("r", "禁令", Snapshot()).Kind == ModelVerdictKind.Allowed);
 
         Assert.Null(supervisor.BlockingIssue);
         Assert.Equal(ModelTroubleKind.None, supervisor.BlockingKind);
@@ -1173,7 +1173,7 @@ public class ModelTests
         var supervisor = new ModelSupervisor(() => config, client);
 
         var first = new ContentSnapshot("https://bilibili.com/", "首页", "内容第一版", DateTimeOffset.Now);
-        Assert.Equal(ModelVerdictKind.Unknown, supervisor.Lookup("r", first).Kind);
+        Assert.Equal(ModelVerdictKind.Unknown, supervisor.Lookup("r", "禁止刷短视频", first).Kind);
 
         supervisor.Request("r", "禁止刷短视频", first);
         await WaitForAnswer(supervisor);
@@ -1182,7 +1182,7 @@ public class ModelTests
 
         // 同一个地址、正文变了 —— 页面自己在动，不等于结论变了。沿用上一次的，不再花钱。
         var churned = first with { BodyText = "内容第二版（又多了一条推荐）" };
-        var reused = supervisor.Lookup("r", churned);
+        var reused = supervisor.Lookup("r", "禁止刷短视频", churned);
 
         Assert.Equal(ModelVerdictKind.Blocked, reused.Kind);
         Assert.Equal("分心", reused.Reason);
@@ -1190,7 +1190,71 @@ public class ModelTests
 
         // 换了地址（点进另一个视频）算新问题，该重新判。
         var elsewhere = new ContentSnapshot("https://bilibili.com/video/BV1", "某个视频", "内容", DateTimeOffset.Now);
-        Assert.Equal(ModelVerdictKind.Unknown, supervisor.Lookup("r", elsewhere).Kind);
+        Assert.Equal(ModelVerdictKind.Unknown, supervisor.Lookup("r", "禁止刷短视频", elsewhere).Kind);
+    }
+
+    [Fact]
+    public async Task 改了禁令_同一页的旧判定就作废()
+    {
+        // 用户报的："新页面明明不违规却被反复关掉，查缓存还说之前判过违规"。
+        // 监视进程一活好几天，内容指纹不变、链也没变 —— 只有禁令文字改了。
+        // 缓存键里没有禁令，旧结论就会一直盖着新规则，而且**根本不会再去问一次**。
+        var (client, _) = ClientReturning(
+            """{"choices":[{"message":{"content":"[false, \"只是搜索页\"]"}}]}""");
+
+        var config = new AppConfig();
+        config.Models.Add(new ModelProvider
+        {
+            Id = "m",
+            Name = "m",
+            Format = ApiFormat.OpenAi,
+            Endpoint = "https://api.example.com/v1/chat/completions",
+            Model = "some-model",
+            ApiKey = "k",
+        });
+        config.ActiveModelId = "m";
+
+        var supervisor = new ModelSupervisor(() => config, client);
+
+        var page = new ContentSnapshot("https://bilibili.com/video/BV1", "以太网是什么", "内容", DateTimeOffset.Now);
+
+        supervisor.Request("r", "旧的禁令", page);
+        await WaitForAnswer(supervisor);
+
+        Assert.Equal(ModelVerdictKind.Allowed, supervisor.Lookup("r", "旧的禁令", page).Kind);
+
+        // 同样的内容、同样的链，只改了禁令 —— 必须重新判。
+        Assert.Equal(ModelVerdictKind.Unknown, supervisor.Lookup("r", "改过的禁令", page).Kind);
+    }
+
+    [Fact]
+    public async Task 可以手动清掉某一页的判定()
+    {
+        var (client, _) = ClientReturning(
+            """{"choices":[{"message":{"content":"[true, \"分心\"]"}}]}""");
+
+        var config = new AppConfig();
+        config.Models.Add(new ModelProvider
+        {
+            Id = "m",
+            Name = "m",
+            Format = ApiFormat.OpenAi,
+            Endpoint = "https://api.example.com/v1/chat/completions",
+            Model = "some-model",
+            ApiKey = "k",
+        });
+        config.ActiveModelId = "m";
+
+        var supervisor = new ModelSupervisor(() => config, client);
+        var page = new ContentSnapshot("https://bilibili.com/video/BV1", "以太网是什么", "内容", DateTimeOffset.Now);
+
+        supervisor.Request("r", "禁令", page);
+        await WaitForAnswer(supervisor);
+        Assert.Equal(ModelVerdictKind.Blocked, supervisor.Lookup("r", "禁令", page).Kind);
+
+        supervisor.Invalidate("r", "禁令", page);
+
+        Assert.Equal(ModelVerdictKind.Unknown, supervisor.Lookup("r", "禁令", page).Kind);
     }
 
     /// <summary>等后台那次判定落地 —— 判定是发出去就不管的，所以要轮一下。</summary>
@@ -1265,7 +1329,7 @@ public class ModelTests
         public int Requests { get; private set; }
         public string? Asked { get; private set; }
 
-        public ModelVerdict Lookup(string ruleId, ContentSnapshot snapshot) => _verdict;
+        public ModelVerdict Lookup(string ruleId, string instruction, ContentSnapshot snapshot) => _verdict;
 
         public void Request(string ruleId, string instruction, ContentSnapshot snapshot)
         {

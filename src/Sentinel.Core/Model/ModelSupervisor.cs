@@ -31,7 +31,7 @@ public sealed record VerdictProvenance(ModelVerdict Verdict, string How, TimeSpa
 public interface IModelSupervisor
 {
     /// <summary>这条路规则 + 这份内容，判过没有。</summary>
-    ModelVerdict Lookup(string ruleId, ContentSnapshot snapshot);
+    ModelVerdict Lookup(string ruleId, string instruction, ContentSnapshot snapshot);
 
     /// <summary>让它在后台判一次。同一份内容只会发起一次，失败后也有退避。</summary>
     void Request(string ruleId, string instruction, ContentSnapshot snapshot);
@@ -158,10 +158,10 @@ public sealed class ModelSupervisor : IModelSupervisor
     /// <summary>链上还有没有能给出判定的模型。没有 = 停发新请求，等探测问活。</summary>
     private volatile bool _usable = true;
 
-    public ModelVerdict Lookup(string ruleId, ContentSnapshot snapshot)
+    public ModelVerdict Lookup(string ruleId, string instruction, ContentSnapshot snapshot)
     {
         var now = DateTimeOffset.Now;
-        var signature = ChainSignature();
+        var signature = Signature(instruction);
 
         lock (_gate)
         {
@@ -187,10 +187,37 @@ public sealed class ModelSupervisor : IModelSupervisor
     /// 另一个时刻留下的。说不清这一点，人只会觉得这套东西在乱判。
     /// </para>
     /// </summary>
-    public VerdictProvenance Explain(string ruleId, ContentSnapshot snapshot)
+    /// <summary>
+    /// 把这一页的旧判定扔掉，下一轮监控重新问一次。
+    ///
+    /// <para>
+    /// 模型对同一道题的回答会变，而只要内容指纹没变，缓存就会一直沿用第一次那个答案 ——
+    /// 一个偶然的"违规"能把这一页关到进程重启。人工说"这页明明不违规"时，需要一条
+    /// 立刻生效的出路，而不是等它自己变。
+    /// </para>
+    /// </summary>
+    public void Invalidate(string ruleId, string instruction, ContentSnapshot snapshot)
+    {
+        var signature = Signature(instruction);
+        var key = Key(signature, ruleId, ContentFingerprint.Of(snapshot));
+
+        lock (_gate)
+        {
+            _verdicts.Remove(key);
+            _lastAttempt.Remove(key);
+            _inFlight.Remove(key);
+
+            if (!string.IsNullOrEmpty(snapshot.Url))
+                _byAddress.Remove(AddressKey(signature, ruleId, snapshot.Url));
+
+            _version++;
+        }
+    }
+
+    public VerdictProvenance Explain(string ruleId, string instruction, ContentSnapshot snapshot)
     {
         var now = DateTimeOffset.Now;
-        var signature = ChainSignature();
+        var signature = Signature(instruction);
 
         lock (_gate)
         {
@@ -427,7 +454,7 @@ public sealed class ModelSupervisor : IModelSupervisor
             return;
 
         var fingerprint = ContentFingerprint.Of(snapshot);
-        var signature = ChainSignature();
+        var signature = Signature(instruction);
         var key = Key(signature, ruleId, fingerprint);
         var now = DateTimeOffset.Now;
 
@@ -612,6 +639,22 @@ public sealed class ModelSupervisor : IModelSupervisor
     /// </summary>
     private string ChainSignature() =>
         string.Join(">", Chain().Select(p => $"{p.Id}:{p.Model}:{p.Endpoint}"));
+
+    /// <summary>
+    /// 缓存的身份 = 判断链 + **这条禁令的文字**。
+    ///
+    /// <para>
+    /// 少了后半截会出现一个很坑的现象：你改了禁令（比如把某类页面明确划进来），模型按新禁令
+    /// 会判"违规"，可监控还在用改之前缓存的那份"不违规"（或者反过来，一直关着一个新页面），
+    /// 而且**不会再去问一次** —— 因为内容没变、链没变，缓存键就一模一样。
+    /// 改了禁令，旧判定必须作废。
+    /// </para>
+    /// </summary>
+    private string Signature(string instruction) =>
+        ChainSignature() + "#" + RuleSignature(instruction);
+
+    private static string RuleSignature(string instruction) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(instruction)), 0, 6);
 
     /// <summary>
     /// 诊断用：**按判断链逐个真问一次**，和监控走同一条路（含"任一说违规就停"）。
