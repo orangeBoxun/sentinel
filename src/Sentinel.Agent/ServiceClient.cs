@@ -26,6 +26,9 @@ public sealed class ServiceClient
     /// <summary>Why unlock protection is off, when it is. Shown in the UI.</summary>
     public string? UnlockStatus { get; private set; }
 
+    /// <summary>关闭保护时留的那把公钥 —— 用来一键开回来（公钥不是秘密）。</summary>
+    public string? UnlockPreviousKey { get; private set; }
+
     public AppConfig? TryGetConfig(out int version)
     {
         version = -1;
@@ -48,6 +51,7 @@ public sealed class ServiceClient
             KnownVersion = envelope.Version;
             UnlockConfigured = envelope.UnlockConfigured;
             UnlockStatus = envelope.UnlockStatus;
+            UnlockPreviousKey = envelope.UnlockPreviousKey;
         }
 
         version = envelope.Version;

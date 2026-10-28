@@ -33,6 +33,24 @@ public class UnlockTests : IDisposable
 
     private string ConfigPath => Path.Combine(_dir, "config.json");
 
+    [Fact]
+    public void 关闭保护留下的公钥副本不会被服务自动加载()
+    {
+        // 关闭保护时会把公钥留一份，供「用原来的密钥开启」使用。
+        // 副本必须换个文件名：如果它还叫 unlock-key.pub，服务下一次扫描就会把它捡回去，
+        // 保护就自己又打开了 —— 那等于「关闭」按钮过一会儿失效。
+        File.WriteAllText(UnlockAuthority.PreviousPublicKeyPathFor(ConfigPath),
+            _key.ExportSubjectPublicKeyInfoPem());
+
+        Assert.Null(UnlockAuthority.TryLoad(ConfigPath, out _));
+
+        // 把同一把公钥放回正式位置，就正常开起来了（不需要重新配对）。
+        File.Copy(UnlockAuthority.PreviousPublicKeyPathFor(ConfigPath),
+            UnlockAuthority.PublicKeyPathFor(ConfigPath), overwrite: true);
+
+        Assert.NotNull(UnlockAuthority.TryLoad(ConfigPath, out _));
+    }
+
     private UnlockAuthority Authority()
     {
         File.WriteAllText(UnlockAuthority.PublicKeyPathFor(ConfigPath), _key.ExportSubjectPublicKeyInfoPem());

@@ -169,4 +169,5 @@ public sealed record ConfigEnvelope(
     int Version,
     Sentinel.Core.Models.AppConfig Config,
     bool UnlockConfigured = false,
-    string? UnlockStatus = null);
+    string? UnlockStatus = null,
+    string? UnlockPreviousKey = null);

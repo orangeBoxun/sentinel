@@ -796,6 +796,12 @@ public partial class MainWindow : Window
         // 两条路互斥：开着才谈得上关，没开才谈得上开。
         EnableButton.Visibility = _state.UnlockConfigured ? Visibility.Collapsed : Visibility.Visible;
 
+        // 上次是用令牌关的，这里还留着那把公钥 —— 一键开回来，不用重新配对。
+        RestoreUnlockButton.Visibility =
+            !_state.UnlockConfigured && !string.IsNullOrWhiteSpace(_state.PreviousUnlockKey)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+
         if (_state.UnlockConfigured)
             EnablePanel.Visibility = Visibility.Collapsed;
 
@@ -819,7 +825,7 @@ public partial class MainWindow : Window
 
             UnlockPanelHint.Text = closing
                 ? "要关掉保护，" + SigningHint
-                  + "关掉之后所有放宽都不再需要令牌；想重新开启，把公钥文件放回配置目录就行。"
+                  + "关掉之后所有放宽都不再需要令牌；想重新开启，概览页有「用原来的密钥开启」，公钥会留一份。"
                 : Widenings() + "刚才那次改动没有被采用，界面已经还原成现在实际生效的样子 —— 你可以在别的页签上确认。"
                   + "要接着做，" + SigningHint
                   + "令牌对应的是那一次的具体改动，而且只能用一次。";
@@ -952,13 +958,39 @@ public partial class MainWindow : Window
         EnableError.Text = message;
     }
 
+    /// <summary>
+    /// 用上次关闭保护时留下的公钥开回来。公钥不是秘密，这一步也不放宽任何东西（所以不需要令牌）。
+    /// </summary>
+    private void RestoreUnlock_Click(object sender, RoutedEventArgs e)
+    {
+        var key = _state.PreviousUnlockKey;
+
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            MessageBox.Show(this,
+                "没有找到之前那把公钥。用「开启解锁保护…」把公钥粘回来就行（不需要令牌）。",
+                "解锁保护", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (!_state.EnableProtection(key, out var message))
+        {
+            MessageBox.Show(this, message, "解锁保护", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        RefreshAll();
+        MessageBox.Show(this, message, "解锁保护", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
     /// <summary>The proactive door: asking to take the rule down, without pretending it is an edit.</summary>
     private void RequestRelease_Click(object sender, RoutedEventArgs e)
     {
         var answer = MessageBox.Show(this,
             "关闭解锁保护？\n\n" +
             "关掉之后，放宽限制、停掉目标、删掉规则 —— 所有修改都不再需要令牌，谁坐在这台机器前都能改。\n\n" +
-            "要重新打开，在「概览」页点「开启解锁保护…」，把公钥粘回去就行（不需要令牌）。\n\n" +
+            "要重新打开，在「概览」页点「用原来的密钥开启」就行 —— 关闭时会留一份公钥，"
+            + "不用重新配对，也不需要令牌。\n\n" +
             "需要一份用私钥签发的令牌才能关。现在去要吗？",
             "关闭解锁保护", MessageBoxButton.OKCancel, MessageBoxImage.Warning);
 

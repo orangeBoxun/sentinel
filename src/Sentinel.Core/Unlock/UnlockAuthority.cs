@@ -31,6 +31,21 @@ public sealed class UnlockAuthority
 {
     public const string PublicKeyFileName = "unlock-key.pub";
 
+    /// <summary>
+    /// 关闭保护时留下的副本。换个文件名是必须的：服务只认 <see cref="PublicKeyFileName"/>，
+    /// 副本不会被它顺手加载（否则"关掉"过一会儿又自己开了）。它的用途只有一个 ——
+    /// 让用户用原来的那把钥匙一键开回来，不必回去翻公钥。
+    /// </summary>
+    public const string PreviousPublicKeyFileName = "unlock-key.previous.pub";
+
+    public static string PreviousPublicKeyPathFor(string configPath)
+    {
+        var directory = Path.GetDirectoryName(configPath);
+        return string.IsNullOrEmpty(directory)
+            ? PreviousPublicKeyFileName
+            : Path.Combine(directory, PreviousPublicKeyFileName);
+    }
+
     /// <summary>How long a token is good for. Long enough to walk to the other device and back.</summary>
     public static readonly TimeSpan DefaultValidity = TimeSpan.FromHours(24);
 

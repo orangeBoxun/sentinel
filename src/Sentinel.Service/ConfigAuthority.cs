@@ -121,7 +121,29 @@ public sealed class ConfigAuthority
     public string Snapshot()
     {
         lock (_gate)
-            return Ipc.Serialize(new ConfigEnvelope(_version, _config, UnlockConfigured, UnlockStatus));
+            return Ipc.Serialize(new ConfigEnvelope(
+                _version, _config, UnlockConfigured, UnlockStatus,
+                UnlockConfigured ? null : PreviousPublicKey));
+    }
+
+    /// <summary>
+    /// 上一次关闭保护时留下的公钥，用来一键开回来。只在保护没开的时候有意义。
+    /// 公钥不是秘密，所以可以这样明文给 Agent；能不能用它，仍然由服务那一道 TryEnableProtection 决定。
+    /// </summary>
+    public string? PreviousPublicKey
+    {
+        get
+        {
+            try
+            {
+                var path = UnlockAuthority.PreviousPublicKeyPathFor(Path);
+                return File.Exists(path) ? File.ReadAllText(path).Trim() : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
     }
 
     public string SnapshotVersion()
@@ -379,6 +401,11 @@ public sealed class ConfigAuthority
 
         try
         {
+            // 先留一份副本，再删掉正式的那把：用户要说"用原来的密钥开回来"时，不该逼他
+            // 回去翻公钥。副本换了文件名，服务不会自动加载它（只认 unlock-key.pub）。
+            File.Copy(UnlockAuthority.PublicKeyPathFor(Path),
+                UnlockAuthority.PreviousPublicKeyPathFor(Path), overwrite: true);
+
             File.Delete(UnlockAuthority.PublicKeyPathFor(Path));
         }
         catch (Exception ex)
@@ -398,7 +425,7 @@ public sealed class ConfigAuthority
         {
             _unlock = null;
             _unlockSource = null;
-            UnlockStatus = "已用令牌关闭 —— 想重新开启，把公钥放回配置目录即可。";
+            UnlockStatus = "已用令牌关闭 —— 想重新开启，点「用原来的密钥开启」（公钥已留了一份）。";
             _version++;
         }
 

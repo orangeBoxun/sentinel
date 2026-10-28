@@ -81,6 +81,9 @@ public sealed class AgentState : IDisposable
     /// <summary>True when relaxing the rules needs an off-machine signature.</summary>
     public bool UnlockConfigured => Service.UnlockConfigured;
 
+    /// <summary>上次关闭保护时留下的公钥 —— 有它就能一键开回来，不用重新配对。</summary>
+    public string? PreviousUnlockKey => Service.UnlockPreviousKey;
+
     public string? UnlockStatus => Service.UnlockStatus;
 
     /// <summary>Set by --open: start with the settings window showing instead of only a tray icon.</summary>
