@@ -69,10 +69,8 @@ public sealed class SentinelWorker : BackgroundService
 
     private readonly ILogger<SentinelWorker> _log;
     private readonly ConfigAuthority _config;
-    private readonly ConcurrentDictionary<int, DateTimeOffset> _lastSeen = new();
-
-    /// <summary>每个会话最近一次报上来的"监控循环走到哪儿了"。</summary>
-    private readonly ConcurrentDictionary<int, DateTimeOffset> _lastTick = new();
+    /// <summary>每个会话的心跳和"监控循环走到哪儿了"（见 HeartbeatLedger 的注释）。</summary>
+    private readonly HeartbeatLedger _beats = new();
 
     public SentinelWorker(ILogger<SentinelWorker> log, ConfigAuthority config)
     {
@@ -355,10 +353,9 @@ public sealed class SentinelWorker : BackgroundService
                 // 那种情况下只是没有进度信息，不该被当成卡死。
                 if (HeartbeatPayload.TryParse(request.Payload, out var beat))
                 {
-                    _lastSeen[beat.SessionId] = DateTimeOffset.UtcNow;
-
-                    if (beat.LastTick is { } tick)
-                        _lastTick[beat.SessionId] = tick;
+                    // 报 null（用户停了监控 / 老 Agent 不报进度）时必须清掉旧的 tick ——
+                    // 否则三分钟后会被判成"循环停摆"，Agent 被杀掉重拉，监控又开了。
+                    _beats.Record(beat.SessionId, beat.LastTick, DateTimeOffset.UtcNow);
                 }
 
                 // Carry the config version back: the heartbeat is how an Agent notices that another
@@ -390,7 +387,7 @@ public sealed class SentinelWorker : BackgroundService
                 // Forget it immediately: the next session pass, at most ten seconds away, will start
                 // a replacement instead of waiting out the heartbeat timeout.
                 if (int.TryParse(request.Payload, out var leaving))
-                    _lastSeen.TryRemove(leaving, out _);
+                    _beats.Forget(leaving);
 
                 return IpcResponse.Success();
 
@@ -668,18 +665,10 @@ public sealed class SentinelWorker : BackgroundService
                 {
                     var now = DateTimeOffset.UtcNow;
 
-                    var hasSeen = _lastSeen.TryGetValue(session, out var seen);
-                    var hasTick = _lastTick.TryGetValue(session, out var tick);
-
-                    var stale = AgentLiveness.IsStale(
-                        hasSeen ? seen : null,
-                        hasTick ? tick : null,
-                        now, HeartbeatTimeout, StallTimeout);
+                    var (stale, loopStale) = _beats.Evaluate(session, now, HeartbeatTimeout, StallTimeout);
 
                     if (!stale)
                         continue;
-
-                    var loopStale = hasTick && now - tick >= StallTimeout;
 
                     // 两种都走同一条恢复路径：结束掉它，重新拉一个。
                     //
@@ -724,8 +713,7 @@ public sealed class SentinelWorker : BackgroundService
                         // 下一轮就会拿它去比，新进程刚起来就被判成"循环停摆"再被杀一次 ——
                         // 一个每十秒杀自己一次的循环。
                         var started = DateTimeOffset.UtcNow;
-                        _lastSeen[session] = started;
-                        _lastTick[session] = started;
+                        _beats.Seed(session, started);
 
                         _log.LogInformation("已在会话 {Session} 中启动 Agent", session);
                     }

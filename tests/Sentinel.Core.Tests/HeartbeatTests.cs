@@ -105,6 +105,54 @@ public sealed class HeartbeatTests
     }
 
     [Fact]
+    public void 用户停了监控之后_不能按旧进度判停摆()
+    {
+        // 用户报的："停止监控之后，几分钟后它自己又打开了。"
+        // 「停止监控」只停循环，心跳照发 —— 心跳里不再带进度（null）。
+        // 如果服务端只更新不删除，旧的那个 tick 会留到三分钟后，被判成"循环停摆"。
+        var ledger = new HeartbeatLedger();
+
+        ledger.Record(1, Now.AddMinutes(-1), Now.AddSeconds(-5));
+        Assert.False(ledger.Evaluate(1, Now, HeartbeatTimeout, StallTimeout).Stale);
+
+        // 五分钟后：心跳一直是新鲜的，只是从来不带进度。
+        var later = Now.AddMinutes(5);
+        ledger.Record(1, null, later);
+
+        var (stale, loopStale) = ledger.Evaluate(1, later, HeartbeatTimeout, StallTimeout);
+
+        Assert.False(stale);
+        Assert.False(loopStale);
+    }
+
+    [Fact]
+    public void 循环真的停摆了仍然要判出来()
+    {
+        var ledger = new HeartbeatLedger();
+
+        ledger.Record(1, Now.AddMinutes(-4), Now.AddSeconds(-5));
+
+        var (stale, loopStale) = ledger.Evaluate(1, Now, HeartbeatTimeout, StallTimeout);
+
+        Assert.True(stale);
+        Assert.True(loopStale);
+    }
+
+    [Fact]
+    public void 拉起来的Agent从新鲜开始计时()
+    {
+        var ledger = new HeartbeatLedger();
+
+        ledger.Record(1, Now.AddMinutes(-10), Now.AddMinutes(-10));
+        ledger.Seed(1, Now);
+
+        var (stale, loopStale) = ledger.Evaluate(1, Now.AddSeconds(5), HeartbeatTimeout, StallTimeout);
+
+        Assert.False(stale);
+        Assert.False(loopStale);
+    }
+
+    [Fact]
     public void 刚过心跳超时的那一刻还不算_到点才算()
     {
         // 差一秒到点：还活着（lastSeen = 现在往前 19 秒）。

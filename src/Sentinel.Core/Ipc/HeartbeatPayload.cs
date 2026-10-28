@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 namespace Sentinel.Core.Ipc;
 
 /// <summary>
@@ -69,5 +71,58 @@ public static class AgentLiveness
 
         // 报过进度才按进度判 —— 不报的（老 Agent）不能被当成卡死。
         return lastTick is { } tick && now - tick >= stallTimeout;
+    }
+}
+
+/// <summary>
+/// 服务端按会话记两份时间：最近一次心跳、最近一次"循环走完一轮"。
+///
+/// <para>
+/// 关键在「报 null 时要删掉旧的 tick」：用户点了「停止监控」之后，心跳照发、但不再报进度。
+/// 如果只是"有就更新"，旧的那个时刻会一直留着 —— 三分钟后服务按它判"循环停摆"，
+/// 把 Agent 杀掉重拉一个，新 Agent 一上来监控又开了。用户看到的就是"停止监控几分钟后自己又打开了"。
+/// </para>
+/// </summary>
+public sealed class HeartbeatLedger
+{
+    private readonly ConcurrentDictionary<int, DateTimeOffset> _lastSeen = new();
+    private readonly ConcurrentDictionary<int, DateTimeOffset> _lastTick = new();
+
+    public void Record(int sessionId, DateTimeOffset? lastTick, DateTimeOffset now)
+    {
+        _lastSeen[sessionId] = now;
+
+        if (lastTick is { } tick)
+            _lastTick[sessionId] = tick;
+        else
+            _lastTick.TryRemove(sessionId, out _);
+    }
+
+    /// <summary>会话走了（agent-leaving）：把它的两条记录一起扔掉。</summary>
+    public void Forget(int sessionId)
+    {
+        _lastSeen.TryRemove(sessionId, out _);
+        _lastTick.TryRemove(sessionId, out _);
+    }
+
+    /// <summary>刚拉起一个新 Agent：给它一个新鲜的起点，别拿旧会话的时间去判它。</summary>
+    public void Seed(int sessionId, DateTimeOffset now)
+    {
+        _lastSeen[sessionId] = now;
+        _lastTick[sessionId] = now;
+    }
+
+    public (bool Stale, bool LoopStale) Evaluate(
+        int sessionId, DateTimeOffset now, TimeSpan heartbeatTimeout, TimeSpan stallTimeout)
+    {
+        var hasSeen = _lastSeen.TryGetValue(sessionId, out var seen);
+        var hasTick = _lastTick.TryGetValue(sessionId, out var tick);
+
+        var stale = AgentLiveness.IsStale(
+            hasSeen ? seen : null, hasTick ? tick : null, now, heartbeatTimeout, stallTimeout);
+
+        var loopStale = hasTick && now - tick >= stallTimeout;
+
+        return (stale, loopStale);
     }
 }
