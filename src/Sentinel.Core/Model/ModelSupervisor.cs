@@ -95,6 +95,15 @@ public sealed class ModelSupervisor : IModelSupervisor
     private readonly Queue<string> _order = new();
     private readonly HashSet<string> _inFlight = new();
 
+    /// <summary>
+    /// 一条判定最多用这么久。模型对同一页的回答本来就会变，而内容指纹不变时缓存会一直命中 ——
+    /// 一次偶然的"违规"能把这一页关到进程重启。过期了就重新问一次。
+    /// </summary>
+    private static readonly TimeSpan ContentVerdictLifetime = TimeSpan.FromMinutes(30);
+
+    /// <summary>每条判定是什么时候拿到的（过期判断用）。</summary>
+    private readonly Dictionary<string, DateTimeOffset> _answeredAt = new();
+
     /// <summary>按（规则 + 地址）记着最后一次判定，用来在上面的复用窗口里接着用。</summary>
     private readonly Dictionary<string, (ModelVerdict Verdict, DateTimeOffset At)> _byAddress = new();
     private readonly Queue<string> _addressOrder = new();
@@ -166,8 +175,15 @@ public sealed class ModelSupervisor : IModelSupervisor
         lock (_gate)
         {
             // 一模一样的这份内容判过 —— 直接用，这种情况最常见（页面没变）。
-            if (_verdicts.TryGetValue(Key(signature, ruleId, ContentFingerprint.Of(snapshot)), out var known))
-                return known;
+            var key = Key(signature, ruleId, ContentFingerprint.Of(snapshot));
+
+            if (_verdicts.TryGetValue(key, out var known))
+            {
+                var at = _answeredAt.TryGetValue(key, out var stamp) ? stamp : DateTimeOffset.MinValue;
+
+                if (now - at <= ContentVerdictLifetime)
+                    return known;
+            }
 
             // 这份内容没判过，但**同一个地址**刚判过：正文在动而已，接着用上一次的结论。
             if (RecentForAddress(signature, ruleId, snapshot.Url, now) is { } recent)
@@ -204,6 +220,7 @@ public sealed class ModelSupervisor : IModelSupervisor
         lock (_gate)
         {
             _verdicts.Remove(key);
+            _answeredAt.Remove(key);
             _lastAttempt.Remove(key);
             _inFlight.Remove(key);
 
@@ -221,8 +238,17 @@ public sealed class ModelSupervisor : IModelSupervisor
 
         lock (_gate)
         {
-            if (_verdicts.TryGetValue(Key(signature, ruleId, ContentFingerprint.Of(snapshot)), out var known))
-                return new VerdictProvenance(known, "这份内容判过，直接沿用（没有再问一次）", null);
+            var key = Key(signature, ruleId, ContentFingerprint.Of(snapshot));
+
+            if (_verdicts.TryGetValue(key, out var known))
+            {
+                var age = now - (_answeredAt.TryGetValue(key, out var stamp) ? stamp : DateTimeOffset.MinValue);
+
+                return age <= ContentVerdictLifetime
+                    ? new VerdictProvenance(known, "这份内容判过，直接沿用（没有再问一次）", age)
+                    : new VerdictProvenance(ModelVerdict.Unknown,
+                        $"上一份判定是 {age.TotalMinutes:0} 分钟前的，已经过期 —— 下一轮会重新问", age);
+            }
 
             var url = snapshot.Url;
 
@@ -809,6 +835,7 @@ public sealed class ModelSupervisor : IModelSupervisor
                 _order.Enqueue(key);
 
             _verdicts[key] = verdict;
+            _answeredAt[key] = now;
 
             // 判定结果动了 —— 循环那边用这个数字知道"该再看一眼了"。
             _version++;
@@ -817,6 +844,7 @@ public sealed class ModelSupervisor : IModelSupervisor
             {
                 var oldest = _order.Dequeue();
                 _verdicts.Remove(oldest);
+                _answeredAt.Remove(oldest);
                 _lastAttempt.Remove(oldest);
             }
 

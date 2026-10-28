@@ -476,7 +476,8 @@ public sealed class MonitorLoop
             verdict.RuleId,
             executed,
             HashUrl(effective.Url, config),
-            _dryRun ? $"[dry-run] {decision.Reason}" : decision.Reason,
+            (_dryRun ? $"[dry-run] {decision.Reason}" : decision.Reason)
+            + (string.IsNullOrWhiteSpace(verdict.Reason) ? "" : $" · {verdict.Reason}"),
             notice));
 
         return new MonitorOutcome(now, target, window, effective, verdict, decision.Stage, executed);
