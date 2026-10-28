@@ -832,9 +832,21 @@ public partial class MainWindow : Window
 
     private async void CopyUnlockRequest_Click(object sender, RoutedEventArgs e)
     {
-        // The clipboard is shared with every other process and can refuse at any time; do the
-        // retrying off the UI thread so a busy clipboard can't freeze the window.
-        var error = await Task.Run(() => ClipboardWriter.SetText(UnlockRequestText.Text));
+        // 文本必须在 UI 线程上取走：在 Task.Run 里读 WPF 控件，会抛"另一个线程拥有该对象"，
+        // 而 async void 事件处理器里的这种异常没人接 —— 窗口直接卡死/崩掉。
+        var text = UnlockRequestText.Text;
+
+        // 剪贴板是共享的，随时可能被别人占着；重试放到后台线程，别在 UI 线程上 Sleep。
+        string? error;
+
+        try
+        {
+            error = await Task.Run(() => ClipboardWriter.SetText(text));
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
 
         UnlockPanelError.Text = error is null
             ? "解锁码已复制。" + SigningHint
