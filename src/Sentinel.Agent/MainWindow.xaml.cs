@@ -2578,7 +2578,23 @@ public partial class MainWindow : Window
     /// <summary>缓存页当前选中的那一条（右侧详情、「清掉这一条」用）。</summary>
     private Sentinel.Core.Model.ModelCacheEntry? _selectedCacheEntry;
 
-    private void RefreshCache_Click(object sender, RoutedEventArgs e) => RefreshCacheView();
+    /// <summary>
+    /// 一次最多画这么多条。缓存最多能到 1000 条（内容和按地址各 500），全画出来再连点几次刷新，
+    /// 每次都要重建上万个元素 —— 界面就会卡死。剩下的用一行文字说明，不画。
+    /// </summary>
+    private const int MaxCacheRows = 200;
+
+    private DateTime _lastCacheRefresh;
+
+    private void RefreshCache_Click(object sender, RoutedEventArgs e)
+    {
+        // 连点防抖：重建一次要建几百个控件，紧接着再来一次只会把消息队列堵住。
+        if ((DateTime.UtcNow - _lastCacheRefresh).TotalMilliseconds < 300)
+            return;
+
+        _lastCacheRefresh = DateTime.UtcNow;
+        RefreshCacheView();
+    }
 
     private void ClearCache_Click(object sender, RoutedEventArgs e)
     {
@@ -2615,9 +2631,23 @@ public partial class MainWindow : Window
         }
 
         var entries = supervisor.CacheSnapshot();
+        var shown = entries.Count > MaxCacheRows ? entries.Take(MaxCacheRows).ToList() : entries;
 
-        foreach (var entry in entries)
+        foreach (var entry in shown)
             CacheList.Children.Add(BuildCacheRow(entry));
+
+        if (shown.Count < entries.Count)
+        {
+            CacheList.Children.Add(new TextBlock
+            {
+                Text = $"只画了最近用过的 {shown.Count} 条，还有 {entries.Count - shown.Count} 条没显示"
+                       + "（清的只是视图，缓存本身还在）。",
+                Margin = new Thickness(2, 4, 0, 8),
+                FontSize = 12,
+                Foreground = (System.Windows.Media.Brush)FindResource("TextSecondary"),
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
 
         var blocked = entries.Count(e => e.Blocked);
         var expired = entries.Count(e => e.Expired);

@@ -631,7 +631,7 @@ public sealed class ModelSupervisor : IModelSupervisor
             {
                 // 有人判出来了：判定照存，请求也接着发（链上还有活的模型）。
                 _usable = true;
-                LastAnswered = DateTimeOffset.Now;
+
                 var source = run.AnsweredBy is { } answeredBy
                     ? $"{answeredBy.Name} / {answeredBy.Model}"
                     : "";
@@ -639,6 +639,10 @@ public sealed class ModelSupervisor : IModelSupervisor
                 Store(signature, key, ruleId, snapshot.Url, source, answer.Violates
                     ? new ModelVerdict(ModelVerdictKind.Blocked, answer.Reason)
                     : ModelVerdict.Allowed);
+
+                // 存完再报"判过了"：外面（自检、测试）拿这个时刻当"判定已经可用"的凭据，
+                // 先报再存会有一个瞬间查不到。
+                LastAnswered = DateTimeOffset.Now;
             }
             else
             {
