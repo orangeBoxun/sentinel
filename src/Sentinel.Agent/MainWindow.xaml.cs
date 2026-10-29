@@ -2043,10 +2043,12 @@ public partial class MainWindow : Window
 
         var chain = ModelTabChain.IsChecked == true;
         var usage = ModelTabUsage.IsChecked == true;
+        var cache = ModelTabCache.IsChecked == true;
 
-        ModelListView.Visibility = !chain && !usage ? Visibility.Visible : Visibility.Collapsed;
+        ModelListView.Visibility = !chain && !usage && !cache ? Visibility.Visible : Visibility.Collapsed;
         ModelChainView.Visibility = chain ? Visibility.Visible : Visibility.Collapsed;
         ModelUsageView.Visibility = usage ? Visibility.Visible : Visibility.Collapsed;
+        ModelCacheView.Visibility = cache ? Visibility.Visible : Visibility.Collapsed;
         ModelEditView.Visibility = Visibility.Collapsed;
 
         if (chain)
@@ -2054,6 +2056,9 @@ public partial class MainWindow : Window
 
         if (usage)
             RefreshUsage();
+
+        if (cache)
+            RefreshCacheView();
     }
 
     private void RefreshChainList()
@@ -2567,6 +2572,207 @@ public partial class MainWindow : Window
 
         return sum;
     }
+
+    // ------------------------------------------------------------------ 缓存页
+
+    /// <summary>缓存页当前选中的那一条（右侧详情、「清掉这一条」用）。</summary>
+    private Sentinel.Core.Model.ModelCacheEntry? _selectedCacheEntry;
+
+    private void RefreshCache_Click(object sender, RoutedEventArgs e) => RefreshCacheView();
+
+    private void ClearCache_Click(object sender, RoutedEventArgs e)
+    {
+        if (_state.Monitor.ModelSupervisor is not { } supervisor)
+        {
+            CacheStatusText.Text = "监控没在跑 —— 现在没有缓存。";
+            return;
+        }
+
+        supervisor.ClearCache();
+        RefreshCacheView();
+    }
+
+    private void RemoveCacheEntry_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedCacheEntry is not { } entry)
+            return;
+
+        _state.Monitor.ModelSupervisor?.RemoveCacheEntry(entry.Key, entry.ByAddress);
+        RefreshCacheView();
+    }
+
+    private void RefreshCacheView()
+    {
+        CacheList.Children.Clear();
+        _selectedCacheEntry = null;
+        CacheRemoveButton.Visibility = Visibility.Collapsed;
+        CacheDetail.Text = "点左边任意一条，这里会显示它是谁判的、为什么这么判、什么时候判的、被复用了多少次。";
+
+        if (_state.Monitor.ModelSupervisor is not { } supervisor)
+        {
+            CacheStatusText.Text = "监控没在跑 —— 现在没有缓存。";
+            return;
+        }
+
+        var entries = supervisor.CacheSnapshot();
+
+        foreach (var entry in entries)
+            CacheList.Children.Add(BuildCacheRow(entry));
+
+        var blocked = entries.Count(e => e.Blocked);
+        var expired = entries.Count(e => e.Expired);
+
+        CacheStatusText.Text = entries.Count == 0
+            ? "缓存是空的 —— 模型监督还没判过任何页面。"
+            : $"{entries.Count} 条：违规 {blocked}、放行 {entries.Count - blocked}"
+              + (expired > 0 ? $"；其中 {expired} 条已过期（下一轮会重新问）" : "")
+              + "。最近用过的排在最上面。";
+    }
+
+    private UIElement BuildCacheRow(Sentinel.Core.Model.ModelCacheEntry entry)
+    {
+        var accent = (System.Windows.Media.Brush)FindResource(entry.Blocked ? "Danger" : "Success");
+
+        var header = new StackPanel { Orientation = Orientation.Horizontal };
+
+        header.Children.Add(new TextBlock
+        {
+            Text = entry.Blocked ? "违规" : "放行",
+            Foreground = accent,
+            FontWeight = FontWeights.SemiBold,
+            FontSize = 12,
+            Margin = new Thickness(0, 0, 8, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+
+        header.Children.Add(new TextBlock
+        {
+            Text = RuleNameOf(entry.RuleId),
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (System.Windows.Media.Brush)FindResource(entry.Expired ? "TextSecondary" : "TextPrimary"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+
+        if (entry.Expired)
+            header.Children.Add(CacheBadge("已过期"));
+
+        if (entry.ByAddress)
+            header.Children.Add(CacheBadge("按地址（60 秒）"));
+
+        var body = new StackPanel();
+        body.Children.Add(header);
+
+        body.Children.Add(new TextBlock
+        {
+            Text = string.IsNullOrWhiteSpace(entry.Source) ? "来源：不明（旧记录）" : $"来源：{entry.Source}",
+            FontSize = 12,
+            Foreground = (System.Windows.Media.Brush)FindResource("TextSecondary"),
+            Margin = new Thickness(0, 4, 0, 0),
+            TextWrapping = TextWrapping.Wrap,
+        });
+
+        body.Children.Add(new TextBlock
+        {
+            Text = (string.IsNullOrWhiteSpace(entry.Url) ? "（没有网址，按内容指纹）" : ShortUrl(entry.Url))
+                   + $" · {Ago(entry.LastUsedAt)}用过 · 复用 {entry.Hits} 次",
+            FontSize = 12,
+            Foreground = (System.Windows.Media.Brush)FindResource("TextSecondary"),
+            Margin = new Thickness(0, 2, 0, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+
+        var content = new DockPanel { LastChildFill = true };
+
+        var bar = new Border
+        {
+            Width = 3,
+            CornerRadius = new CornerRadius(2),
+            Background = accent,
+            Margin = new Thickness(0, 2, 10, 2),
+        };
+
+        DockPanel.SetDock(bar, Dock.Left);
+        content.Children.Add(bar);
+        content.Children.Add(body);
+
+        var row = new Border
+        {
+            Background = (System.Windows.Media.Brush)FindResource("Card"),
+            BorderBrush = (System.Windows.Media.Brush)FindResource("Hairline"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 10, 12, 10),
+            Margin = new Thickness(0, 0, 0, 8),
+            Opacity = entry.Expired ? 0.65 : 1.0,
+            Cursor = System.Windows.Input.Cursors.Hand,
+            Child = content,
+        };
+
+        row.MouseLeftButtonUp += (_, _) => ShowCacheDetail(entry);
+
+        return row;
+    }
+
+    private void ShowCacheDetail(Sentinel.Core.Model.ModelCacheEntry entry)
+    {
+        _selectedCacheEntry = entry;
+        CacheRemoveButton.Visibility = Visibility.Visible;
+
+        var text = new System.Text.StringBuilder();
+
+        text.AppendLine(entry.Blocked ? "判定：违规（会拦）" : "判定：放行");
+        text.AppendLine($"规则：{RuleNameOf(entry.RuleId)}");
+        text.AppendLine($"来源：{(string.IsNullOrWhiteSpace(entry.Source) ? "不明（旧记录）" : entry.Source)}");
+        text.AppendLine($"缓存方式：{(entry.ByAddress ? "按网址复用（同一个网址 60 秒内不重问）" : "按页面内容指纹")}");
+        text.AppendLine($"网址：{(entry.Url ?? "（没有网址，只能按内容指纹）")}");
+        text.AppendLine($"判定时间：{entry.StoredAt:MM-dd HH:mm:ss}（{Ago(entry.StoredAt)}）");
+        text.AppendLine($"最近使用：{entry.LastUsedAt:MM-dd HH:mm:ss}（{Ago(entry.LastUsedAt)}）");
+        text.AppendLine($"复用次数：{entry.Hits}");
+        text.AppendLine();
+        text.AppendLine("模型给的理由：");
+        text.AppendLine(string.IsNullOrWhiteSpace(entry.Reason) ? "（没给理由）" : entry.Reason);
+
+        if (entry.Expired)
+        {
+            text.AppendLine();
+            text.AppendLine("这条已经过期 —— 下一轮监控会重新问一次。");
+        }
+
+        CacheDetail.Text = text.ToString();
+    }
+
+    private string RuleNameOf(string ruleId) =>
+        _state.Config.Targets
+            .SelectMany(t => t.Rules)
+            .FirstOrDefault(r => r.Id == ruleId)?.Name ?? ruleId;
+
+    private static string Ago(DateTimeOffset at)
+    {
+        var span = DateTimeOffset.Now - at;
+
+        return span < TimeSpan.FromMinutes(1) ? $"{span.TotalSeconds:0} 秒前"
+             : span < TimeSpan.FromHours(1) ? $"{span.TotalMinutes:0} 分钟前"
+             : $"{span.TotalHours:0} 小时前";
+    }
+
+    private static string ShortUrl(string url) =>
+        url.Length <= 70 ? url : url[..40] + "…" + url[^24..];
+
+    private static Border CacheBadge(string text) => new()
+    {
+        Background = (System.Windows.Media.Brush)Application.Current.FindResource("Fill"),
+        CornerRadius = new CornerRadius(6),
+        Padding = new Thickness(6, 1, 6, 1),
+        Margin = new Thickness(8, 0, 0, 0),
+        VerticalAlignment = VerticalAlignment.Center,
+        Child = new TextBlock
+        {
+            Text = text,
+            FontSize = 11,
+            Foreground = (System.Windows.Media.Brush)Application.Current.FindResource("TextSecondary"),
+        },
+    };
 
     private static string FormatUsage(Sentinel.Core.Model.UsageCounters? counters)
     {

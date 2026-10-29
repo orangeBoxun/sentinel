@@ -670,6 +670,9 @@
                         <RadioButton x:Name="ModelTabUsage" GroupName="ModelTabs"
                                      Style="{StaticResource SegmentedOption}"
                                      Content="用量" Checked="ModelTab_Changed" />
+                        <RadioButton x:Name="ModelTabCache" GroupName="ModelTabs"
+                                     Style="{StaticResource SegmentedOption}"
+                                     Content="缓存" Checked="ModelTab_Changed" />
                     </StackPanel>
 
                     <!-- ==================== 列表（默认看到的就是它） ==================== -->
@@ -1016,6 +1019,52 @@
                                 </Border>
                             </StackPanel>
                         </ScrollViewer>
+                    </DockPanel>
+
+                    <!-- ==================== 缓存（监控手上"判过什么"） ==================== -->
+                    <DockPanel x:Name="ModelCacheView" Grid.Row="1" Visibility="Collapsed">
+                        <StackPanel DockPanel.Dock="Top">
+                            <TextBlock Style="{StaticResource H1}" Text="缓存" />
+                            <TextBlock Style="{StaticResource Hint}" Margin="0,7,0,0" TextWrapping="Wrap"
+                                       Text="监控把「这一页判过什么」记在内存里：内容没变就不重复问，同一个网址 60 秒内也沿用上一次的结论。下面是现在记着的东西，最近用过的排在最上面 —— 点一条看它是什么、谁判的、为什么这么判。" />
+
+                            <WrapPanel Margin="0,14,0,0">
+                                <Button Style="{StaticResource ToolIconButton}" Tag="{StaticResource IconRefresh}"
+                                        Content="刷新" Click="RefreshCache_Click" />
+                                <Button Style="{StaticResource ToolIconButton}" Tag="{StaticResource IconTrash}"
+                                        Content="清空全部缓存" Margin="8,0,0,0" Click="ClearCache_Click"
+                                        ToolTip="下一轮监控会拿现在的禁令把所有页面重新问一遍" />
+                            </WrapPanel>
+
+                            <TextBlock x:Name="CacheStatusText" Style="{StaticResource Hint}" Margin="0,10,0,0" />
+                        </StackPanel>
+
+                        <Grid Margin="0,14,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="340" />
+                            </Grid.ColumnDefinitions>
+
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel x:Name="CacheList" />
+                            </ScrollViewer>
+
+                            <Border Grid.Column="1" Margin="14,0,0,0" Background="{StaticResource Fill}"
+                                    BorderBrush="{StaticResource Hairline}" BorderThickness="1"
+                                    CornerRadius="10" Padding="14">
+                                <DockPanel>
+                                    <Button x:Name="CacheRemoveButton" DockPanel.Dock="Bottom" Margin="0,10,0,0"
+                                            Style="{StaticResource DangerIconButton}" Tag="{StaticResource IconTrash}"
+                                            Content="清掉这一条" Visibility="Collapsed" Click="RemoveCacheEntry_Click" />
+
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                        <TextBlock x:Name="CacheDetail" TextWrapping="Wrap" LineHeight="20"
+                                                   Foreground="{StaticResource TextSecondary}"
+                                                   Text="点左边任意一条，这里会显示它是谁判的、为什么这么判、什么时候判的、被复用了多少次。" />
+                                    </ScrollViewer>
+                                </DockPanel>
+                            </Border>
+                        </Grid>
                     </DockPanel>
 
                     <!-- ==================== 编辑（点「编辑」整页切换过来） ==================== -->

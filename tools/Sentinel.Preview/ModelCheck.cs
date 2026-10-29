@@ -272,6 +272,14 @@ internal static class ModelCheck
         providerBox.SelectedIndex = 0;
         Pump();
 
+        // 「缓存」页：能切过去、状态行说得出话（这里没有跑监控，所以应该是"没在跑"）
+        ((RadioButton)window.FindName("ModelTabCache")!).IsChecked = true;
+        Pump();
+
+        var cacheStatus = ((TextBlock)window.FindName("CacheStatusText")!).Text;
+        Console.WriteLine($"缓存页     : {cacheStatus}");
+        ok &= cacheStatus.Length > 0;
+
         // 切回「所有供应商」，确认来回切不炸
         ((RadioButton)window.FindName("ModelTabProviders")!).IsChecked = true;
         Pump();

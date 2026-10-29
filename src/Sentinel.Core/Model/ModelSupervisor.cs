@@ -27,6 +27,23 @@ public sealed record ModelVerdict(ModelVerdictKind Kind, string? Reason)
 /// </summary>
 public sealed record VerdictProvenance(ModelVerdict Verdict, string How, TimeSpan? Age);
 
+/// <summary>
+/// 缓存里的一条，给「缓存」页看：这条判定是什么、谁判的、什么时候判的、被复用了多少次。
+/// <paramref name="ByAddress"/> = 这是"同一个网址 60 秒内沿用"的那一份（和按内容指纹的是两份记录）。
+/// </summary>
+public sealed record ModelCacheEntry(
+    string Key,
+    bool ByAddress,
+    string RuleId,
+    string? Url,
+    string Source,
+    bool Blocked,
+    string? Reason,
+    DateTimeOffset StoredAt,
+    DateTimeOffset LastUsedAt,
+    int Hits,
+    bool Expired);
+
 /// <summary>规则引擎看模型判定的那一面。同步查，异步判。</summary>
 public interface IModelSupervisor
 {
@@ -90,10 +107,23 @@ public sealed class ModelSupervisor : IModelSupervisor
     private static readonly TimeSpan RetryAfterNoAnswer = TimeSpan.FromSeconds(30);
 
     private readonly object _gate = new();
-    private readonly Dictionary<string, ModelVerdict> _verdicts = new();
+    private readonly Dictionary<string, CacheSlot> _verdicts = new();
     private readonly Dictionary<string, DateTimeOffset> _lastAttempt = new();
     private readonly Queue<string> _order = new();
     private readonly HashSet<string> _inFlight = new();
+
+    /// <summary>
+    /// 缓存里的一条。除了判定本身，还记着"谁判的、什么时候判的、被复用了多少次" ——
+    /// 「缓存」那一页要能回答"这条是怎么来的"。
+    /// </summary>
+    private sealed record CacheSlot(
+        ModelVerdict Verdict,
+        string RuleId,
+        string? Url,
+        string Source,
+        DateTimeOffset StoredAt,
+        DateTimeOffset LastUsedAt,
+        int Hits);
 
     /// <summary>
     /// 一条判定最多用这么久。模型对同一页的回答本来就会变，而内容指纹不变时缓存会一直命中 ——
@@ -101,11 +131,8 @@ public sealed class ModelSupervisor : IModelSupervisor
     /// </summary>
     private static readonly TimeSpan ContentVerdictLifetime = TimeSpan.FromMinutes(30);
 
-    /// <summary>每条判定是什么时候拿到的（过期判断用）。</summary>
-    private readonly Dictionary<string, DateTimeOffset> _answeredAt = new();
-
     /// <summary>按（规则 + 地址）记着最后一次判定，用来在上面的复用窗口里接着用。</summary>
-    private readonly Dictionary<string, (ModelVerdict Verdict, DateTimeOffset At)> _byAddress = new();
+    private readonly Dictionary<string, CacheSlot> _byAddress = new();
     private readonly Queue<string> _addressOrder = new();
 
     private readonly ModelClient _client;
@@ -177,12 +204,12 @@ public sealed class ModelSupervisor : IModelSupervisor
             // 一模一样的这份内容判过 —— 直接用，这种情况最常见（页面没变）。
             var key = Key(signature, ruleId, ContentFingerprint.Of(snapshot));
 
-            if (_verdicts.TryGetValue(key, out var known))
+            if (_verdicts.TryGetValue(key, out var known) && now - known.StoredAt <= ContentVerdictLifetime)
             {
-                var at = _answeredAt.TryGetValue(key, out var stamp) ? stamp : DateTimeOffset.MinValue;
+                // 记下"被复用了一次"：缓存页上按最近使用排序，也是判断有没有在起作用。
+                _verdicts[key] = known with { LastUsedAt = now, Hits = known.Hits + 1 };
 
-                if (now - at <= ContentVerdictLifetime)
-                    return known;
+                return known.Verdict;
             }
 
             // 这份内容没判过，但**同一个地址**刚判过：正文在动而已，接着用上一次的结论。
@@ -220,12 +247,69 @@ public sealed class ModelSupervisor : IModelSupervisor
         lock (_gate)
         {
             _verdicts.Remove(key);
-            _answeredAt.Remove(key);
             _lastAttempt.Remove(key);
             _inFlight.Remove(key);
 
             if (!string.IsNullOrEmpty(snapshot.Url))
                 _byAddress.Remove(AddressKey(signature, ruleId, snapshot.Url));
+
+            _version++;
+        }
+    }
+
+    /// <summary>缓存里现在有什么 —— 按最近使用排序（最近用过的排最上面）。</summary>
+    public IReadOnlyList<ModelCacheEntry> CacheSnapshot()
+    {
+        var now = DateTimeOffset.Now;
+
+        lock (_gate)
+        {
+            var list = new List<ModelCacheEntry>(_verdicts.Count + _byAddress.Count);
+
+            foreach (var (key, slot) in _verdicts)
+            {
+                list.Add(new ModelCacheEntry(key, false, slot.RuleId, slot.Url, slot.Source,
+                    slot.Verdict.IsBlocked, slot.Verdict.Reason,
+                    slot.StoredAt, slot.LastUsedAt, slot.Hits,
+                    now - slot.StoredAt > ContentVerdictLifetime));
+            }
+
+            foreach (var (key, slot) in _byAddress)
+            {
+                list.Add(new ModelCacheEntry(key, true, slot.RuleId, slot.Url, slot.Source,
+                    slot.Verdict.IsBlocked, slot.Verdict.Reason,
+                    slot.StoredAt, slot.LastUsedAt, slot.Hits,
+                    now - slot.StoredAt > VerdictLifetime));
+            }
+
+            return list.OrderByDescending(e => e.LastUsedAt).ToList();
+        }
+    }
+
+    /// <summary>清掉一条（按内容的那份，或按地址的那份）。</summary>
+    public void RemoveCacheEntry(string key, bool byAddress)
+    {
+        lock (_gate)
+        {
+            if (byAddress)
+                _byAddress.Remove(key);
+            else
+                _verdicts.Remove(key);
+
+            _version++;
+        }
+    }
+
+    /// <summary>清空全部缓存 —— 下一轮监控会拿现在的禁令把所有页面重新问一遍。</summary>
+    public void ClearCache()
+    {
+        lock (_gate)
+        {
+            _verdicts.Clear();
+            _byAddress.Clear();
+            _lastAttempt.Clear();
+            _order.Clear();
+            _addressOrder.Clear();
 
             _version++;
         }
@@ -242,10 +326,10 @@ public sealed class ModelSupervisor : IModelSupervisor
 
             if (_verdicts.TryGetValue(key, out var known))
             {
-                var age = now - (_answeredAt.TryGetValue(key, out var stamp) ? stamp : DateTimeOffset.MinValue);
+                var age = now - known.StoredAt;
 
                 return age <= ContentVerdictLifetime
-                    ? new VerdictProvenance(known, "这份内容判过，直接沿用（没有再问一次）", age)
+                    ? new VerdictProvenance(known.Verdict, "这份内容判过，直接沿用（没有再问一次）", age)
                     : new VerdictProvenance(ModelVerdict.Unknown,
                         $"上一份判定是 {age.TotalMinutes:0} 分钟前的，已经过期 —— 下一轮会重新问", age);
             }
@@ -254,12 +338,12 @@ public sealed class ModelSupervisor : IModelSupervisor
 
             if (!string.IsNullOrEmpty(url)
                 && _byAddress.TryGetValue(AddressKey(signature, ruleId, url), out var recent)
-                && now - recent.At <= VerdictLifetime)
+                && now - recent.StoredAt <= VerdictLifetime)
             {
                 return new VerdictProvenance(
                     recent.Verdict,
                     "同一个地址上一次的结论还没过期，沿用了它 —— **内容可能已经变了**",
-                    now - recent.At);
+                    now - recent.StoredAt);
             }
 
             return new VerdictProvenance(ModelVerdict.Unknown, "还没判过（下一轮会问）", null);
@@ -272,10 +356,17 @@ public sealed class ModelSupervisor : IModelSupervisor
         if (string.IsNullOrEmpty(url))
             return null;
 
-        if (!_byAddress.TryGetValue(AddressKey(signature, ruleId, url), out var recent))
+        var addressKey = AddressKey(signature, ruleId, url);
+
+        if (!_byAddress.TryGetValue(addressKey, out var recent))
             return null;
 
-        return now - recent.At <= VerdictLifetime ? recent.Verdict : null;
+        if (now - recent.StoredAt > VerdictLifetime)
+            return null;
+
+        _byAddress[addressKey] = recent with { LastUsedAt = now, Hits = recent.Hits + 1 };
+
+        return recent.Verdict;
     }
 
     /// <summary>
@@ -541,7 +632,11 @@ public sealed class ModelSupervisor : IModelSupervisor
                 // 有人判出来了：判定照存，请求也接着发（链上还有活的模型）。
                 _usable = true;
                 LastAnswered = DateTimeOffset.Now;
-                Store(signature, key, ruleId, snapshot.Url, answer.Violates
+                var source = run.AnsweredBy is { } answeredBy
+                    ? $"{answeredBy.Name} / {answeredBy.Model}"
+                    : "";
+
+                Store(signature, key, ruleId, snapshot.Url, source, answer.Violates
                     ? new ModelVerdict(ModelVerdictKind.Blocked, answer.Reason)
                     : ModelVerdict.Allowed);
             }
@@ -825,7 +920,7 @@ public sealed class ModelSupervisor : IModelSupervisor
         return new ChainRun(answer, answeredBy, failedAt, failure, stableFailedAt, stableFailure);
     }
 
-    private void Store(string signature, string key, string ruleId, string? url, ModelVerdict verdict)
+    private void Store(string signature, string key, string ruleId, string? url, string source, ModelVerdict verdict)
     {
         var now = DateTimeOffset.Now;
 
@@ -834,8 +929,10 @@ public sealed class ModelSupervisor : IModelSupervisor
             if (!_verdicts.ContainsKey(key))
                 _order.Enqueue(key);
 
-            _verdicts[key] = verdict;
-            _answeredAt[key] = now;
+            // 命中过多少次要带过去：重新判一次不代表"这条缓存没被用过"。
+            var hits = _verdicts.TryGetValue(key, out var previous) ? previous.Hits : 0;
+
+            _verdicts[key] = new CacheSlot(verdict, ruleId, url, source, now, now, hits);
 
             // 判定结果动了 —— 循环那边用这个数字知道"该再看一眼了"。
             _version++;
@@ -844,7 +941,6 @@ public sealed class ModelSupervisor : IModelSupervisor
             {
                 var oldest = _order.Dequeue();
                 _verdicts.Remove(oldest);
-                _answeredAt.Remove(oldest);
                 _lastAttempt.Remove(oldest);
             }
 
@@ -858,7 +954,9 @@ public sealed class ModelSupervisor : IModelSupervisor
             if (!_byAddress.ContainsKey(addressKey))
                 _addressOrder.Enqueue(addressKey);
 
-            _byAddress[addressKey] = (verdict, now);
+            var addressHits = _byAddress.TryGetValue(addressKey, out var oldAddress) ? oldAddress.Hits : 0;
+
+            _byAddress[addressKey] = new CacheSlot(verdict, ruleId, url, source, now, now, addressHits);
 
             while (_addressOrder.Count > MaxEntries)
                 _byAddress.Remove(_addressOrder.Dequeue());

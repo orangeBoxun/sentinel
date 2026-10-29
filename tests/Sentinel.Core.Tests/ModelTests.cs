@@ -1228,6 +1228,35 @@ public class ModelTests
     }
 
     [Fact]
+    public async Task 缓存快照带上来源和理由_清空之后就没有了()
+    {
+        var config = ChainConfig(("cheap", true));
+        var handler = new PerModelHandler(new() { ["cheap"] = true });
+        var supervisor = ChainSupervisor(config, handler);
+
+        supervisor.Request("r", "禁令", Snapshot());
+        await WaitUntil(() => supervisor.Lookup("r", "禁令", Snapshot()).Kind == ModelVerdictKind.Blocked);
+
+        var entries = supervisor.CacheSnapshot();
+        Assert.NotEmpty(entries);
+
+        var entry = entries.First(e => !e.ByAddress);
+
+        Assert.True(entry.Blocked);
+        Assert.Equal("r", entry.RuleId);
+        Assert.Contains("cheap", entry.Source);
+        Assert.Equal("原因", entry.Reason);
+        Assert.False(entry.Expired);
+        Assert.True(entry.Hits >= 1);         // Lookup 那一次就算复用
+
+        supervisor.RemoveCacheEntry(entry.Key, byAddress: false);
+        Assert.DoesNotContain(supervisor.CacheSnapshot(), e => !e.ByAddress);
+
+        supervisor.ClearCache();
+        Assert.Empty(supervisor.CacheSnapshot());
+    }
+
+    [Fact]
     public async Task 可以手动清掉某一页的判定()
     {
         var (client, _) = ClientReturning(
