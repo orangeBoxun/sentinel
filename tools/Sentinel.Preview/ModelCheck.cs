@@ -280,6 +280,27 @@ internal static class ModelCheck
         Console.WriteLine($"缓存页     : {cacheStatus}");
         ok &= cacheStatus.Length > 0;
 
+        // 塞两条假的进去，确认真能画出卡片、详情也有字。
+        // （这里曾经踩过：背景色取了 Card —— 那是个 Style，不是颜色，第一条就抛异常。）
+        var now = DateTimeOffset.Now;
+
+        window.RenderCacheForCheck(new List<Sentinel.Core.Model.ModelCacheEntry>
+        {
+            new("k1", false, "r", "https://example.com/a", "智谱 / GLM-4-Flash", true,
+                "和游戏有关的页面", now.AddMinutes(-3), now, 4, false),
+            new("k2", true, "r", "https://example.com/b", "DeepSeek / deepseek-flash", false,
+                "技术文档", now.AddMinutes(-40), now.AddMinutes(-10), 2, true),
+        });
+
+        Pump();
+
+        var cacheList = (Panel)window.FindName("CacheList")!;
+        var cacheDetail = ((TextBlock)window.FindName("CacheDetail")!).Text;
+
+        Console.WriteLine($"缓存渲染   : {cacheList.Children.Count} 行 / 详情 {cacheDetail.Length} 字");
+        ok &= cacheList.Children.Count == 2;
+        ok &= cacheDetail.Contains("智谱");
+
         // 切回「所有供应商」，确认来回切不炸
         ((RadioButton)window.FindName("ModelTabProviders")!).IsChecked = true;
         Pump();

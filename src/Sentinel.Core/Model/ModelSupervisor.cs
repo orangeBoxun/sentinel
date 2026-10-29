@@ -199,10 +199,12 @@ public sealed class ModelSupervisor : IModelSupervisor
         var now = DateTimeOffset.Now;
         var signature = Signature(instruction);
 
+        // 指纹在外面算：它要把整页文本过一遍哈希，放在锁里会挡住界面那侧读缓存。
+        var key = Key(signature, ruleId, ContentFingerprint.Of(snapshot));
+
         lock (_gate)
         {
             // 一模一样的这份内容判过 —— 直接用，这种情况最常见（页面没变）。
-            var key = Key(signature, ruleId, ContentFingerprint.Of(snapshot));
 
             if (_verdicts.TryGetValue(key, out var known) && now - known.StoredAt <= ContentVerdictLifetime)
             {
@@ -320,9 +322,10 @@ public sealed class ModelSupervisor : IModelSupervisor
         var now = DateTimeOffset.Now;
         var signature = Signature(instruction);
 
+        var key = Key(signature, ruleId, ContentFingerprint.Of(snapshot));
+
         lock (_gate)
         {
-            var key = Key(signature, ruleId, ContentFingerprint.Of(snapshot));
 
             if (_verdicts.TryGetValue(key, out var known))
             {
@@ -981,10 +984,35 @@ public static class ContentFingerprint
 {
     public static string Of(ContentSnapshot snapshot)
     {
-        var text = $"{snapshot.Url}\n{snapshot.Title}\n{snapshot.BodyText}";
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(text));
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+
+        Append(hash, snapshot.Url);
+        Append(hash, snapshot.Title);
+        Append(hash, snapshot.BodyText);
 
         // 前 16 个十六进制字符（64 位）足够区分同一次运行里的页面，也不用把整串哈希塞进字典键。
-        return Convert.ToHexString(hash)[..16];
+        return Convert.ToHexString(hash.GetHashAndReset())[..16];
+    }
+
+    /// <summary>
+    /// 往哈希里追加一段文本。正文可能很长，而这段代码每 500 毫秒就会跑一次（每个窗口每次判定）
+    /// —— 取**两端各 4K 字 + 总长度**就足够区分"这是哪一页"，不必把整页重新编码一遍。
+    /// </summary>
+    private static void Append(IncrementalHash hash, string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            hash.AppendData(new byte[] { 0 });
+            return;
+        }
+
+        const int edge = 4096;
+
+        var sample = text.Length <= edge * 2
+            ? text
+            : string.Concat(text.AsSpan(0, edge), text.AsSpan(text.Length - edge));
+
+        hash.AppendData(BitConverter.GetBytes(text.Length));
+        hash.AppendData(Encoding.UTF8.GetBytes(sample));
     }
 }

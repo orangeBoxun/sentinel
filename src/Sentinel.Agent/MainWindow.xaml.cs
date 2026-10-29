@@ -2617,8 +2617,13 @@ public partial class MainWindow : Window
         RefreshCacheView();
     }
 
+    /// <summary>每次刷新加一；分批渲染时用它丢弃上一轮没画完的行。</summary>
+    private int _cacheRenderGeneration;
+
     private void RefreshCacheView()
     {
+        var generation = ++_cacheRenderGeneration;
+
         CacheList.Children.Clear();
         _selectedCacheEntry = null;
         CacheRemoveButton.Visibility = Visibility.Collapsed;
@@ -2626,37 +2631,73 @@ public partial class MainWindow : Window
 
         if (_state.Monitor.ModelSupervisor is not { } supervisor)
         {
-            CacheStatusText.Text = "监控没在跑 —— 现在没有缓存。";
+            CacheStatusText.Text = _state.Monitor.IsRunning
+                ? "监控在跑，但还没建好判定缓存 —— 等几秒再点「刷新」。"
+                : "监控没在跑 —— 现在没有缓存。";
             return;
         }
 
         var entries = supervisor.CacheSnapshot();
         var shown = entries.Count > MaxCacheRows ? entries.Take(MaxCacheRows).ToList() : entries;
 
-        foreach (var entry in shown)
-            CacheList.Children.Add(BuildCacheRow(entry));
-
-        if (shown.Count < entries.Count)
-        {
-            CacheList.Children.Add(new TextBlock
-            {
-                Text = $"只画了最近用过的 {shown.Count} 条，还有 {entries.Count - shown.Count} 条没显示"
-                       + "（清的只是视图，缓存本身还在）。",
-                Margin = new Thickness(2, 4, 0, 8),
-                FontSize = 12,
-                Foreground = (System.Windows.Media.Brush)FindResource("TextSecondary"),
-                TextWrapping = TextWrapping.Wrap,
-            });
-        }
+        // 分帧画：一次建两百个控件也会让界面停一下；每 20 行让出一次消息循环，
+        // 连点刷新时旧的那一轮还会被 generation 丢掉。
+        _ = RenderCacheRowsAsync(generation, shown, entries.Count);
 
         var blocked = entries.Count(e => e.Blocked);
         var expired = entries.Count(e => e.Expired);
 
+        var lastJudged = supervisor.LastAnswered is { } at
+            ? $"，最近一次判定在 {Ago(at)}"
+            : "，这个进程里还没有过一次判定";
+
         CacheStatusText.Text = entries.Count == 0
-            ? "缓存是空的 —— 模型监督还没判过任何页面。"
+            ? $"监控在跑，但缓存是空的{lastJudged} —— 打开一个目标页面（被判过一次）之后这里才有东西。"
             : $"{entries.Count} 条：违规 {blocked}、放行 {entries.Count - blocked}"
               + (expired > 0 ? $"；其中 {expired} 条已过期（下一轮会重新问）" : "")
               + "。最近用过的排在最上面。";
+    }
+
+    private async Task RenderCacheRowsAsync(
+        int generation, IReadOnlyList<Sentinel.Core.Model.ModelCacheEntry> rows, int total)
+    {
+        try
+        {
+            await RenderCacheRowsCoreAsync(generation, rows, total);
+        }
+        catch (Exception ex)
+        {
+            // async 方法里的异常没人接就会静默消失；画不出来得说出来。
+            CacheStatusText.Text = $"缓存列表画到一半出错了：{ex.GetType().Name}：{ex.Message}";
+        }
+    }
+
+    private async Task RenderCacheRowsCoreAsync(
+        int generation, IReadOnlyList<Sentinel.Core.Model.ModelCacheEntry> rows, int total)
+    {
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (generation != _cacheRenderGeneration)
+                return;
+
+            CacheList.Children.Add(BuildCacheRow(rows[i]));
+
+            if (i % 20 == 19)
+                await Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+        }
+
+        if (rows.Count >= total || generation != _cacheRenderGeneration)
+            return;
+
+        CacheList.Children.Add(new TextBlock
+        {
+            Text = $"只画了最近用过的 {rows.Count} 条，还有 {total - rows.Count} 条没显示"
+                   + "（清的只是视图，缓存本身还在）。",
+            Margin = new Thickness(2, 4, 0, 8),
+            FontSize = 12,
+            Foreground = (System.Windows.Media.Brush)FindResource("TextSecondary"),
+            TextWrapping = TextWrapping.Wrap,
+        });
     }
 
     private UIElement BuildCacheRow(Sentinel.Core.Model.ModelCacheEntry entry)
@@ -2728,7 +2769,8 @@ public partial class MainWindow : Window
 
         var row = new Border
         {
-            Background = (System.Windows.Media.Brush)FindResource("Card"),
+            // 注意：Card 是 Border 的 Style，不是颜色。这里要的是它里面的底色。
+            Background = (System.Windows.Media.Brush)FindResource("Surface"),
             BorderBrush = (System.Windows.Media.Brush)FindResource("Hairline"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
@@ -2742,6 +2784,19 @@ public partial class MainWindow : Window
         row.MouseLeftButtonUp += (_, _) => ShowCacheDetail(entry);
 
         return row;
+    }
+
+    /// <summary>离屏检查用：不依赖监控进程，直接塞几条假的进去看能不能画出来。</summary>
+    public void RenderCacheForCheck(IReadOnlyList<Sentinel.Core.Model.ModelCacheEntry> entries)
+    {
+        ++_cacheRenderGeneration;
+        CacheList.Children.Clear();
+
+        foreach (var entry in entries)
+            CacheList.Children.Add(BuildCacheRow(entry));
+
+        if (entries.Count > 0)
+            ShowCacheDetail(entries[0]);
     }
 
     private void ShowCacheDetail(Sentinel.Core.Model.ModelCacheEntry entry)
