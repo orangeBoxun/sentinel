@@ -3,7 +3,9 @@ using System.Text.Json.Serialization;
 
 namespace Sentinel.Core.Model;
 
-/// <summary>一个服务商在某一天（或某个区间）的用量。</summary>
+/// <summary>
+/// 一个服务商（或它的某个模型）在某一天（或某个区间）的用量。
+/// </summary>
 public sealed class UsageCounters
 {
     /// <summary>发出去的判定请求数（成功失败都算）。</summary>
@@ -29,7 +31,7 @@ public sealed class UsageCounters
 }
 
 /// <summary>
-/// 每个服务商每天用了多少 —— 请求数、失败数、token。
+/// 每个服务商、每个模型每天用了多少 —— 请求数、失败数、token。
 ///
 /// <para>
 /// 为什么要有它：判断链是"便宜的先问"省钱的，但省了多少、钱花在谁身上，界面上得看得见。
@@ -107,12 +109,29 @@ public sealed class UsageStore
         return normalized;
     }
 
+    /// <summary>
+    /// 用量记录的键：服务商 Id + 模型名。一个服务商下面可以挂很多模型，只看服务商这一层
+    /// 说不清"钱花在哪个模型上"。分隔符取 "|"，解析时只按**第一个**切 —— 模型名里带竖线也不会错。
+    /// </summary>
+    public static string KeyOf(string providerId, string? model) =>
+        string.IsNullOrWhiteSpace(model) ? providerId : providerId + "|" + model;
+
+    /// <summary>把键拆回（服务商 Id，模型名）。老记录没有模型那一层，第二个值是 null。</summary>
+    public static (string ProviderId, string? Model) SplitKey(string key)
+    {
+        var at = key.IndexOf('|', StringComparison.Ordinal);
+
+        return at < 0 ? (key, null) : (key[..at], key[(at + 1)..]);
+    }
+
     /// <summary>记一次调用。没拿到判定的那次也记 —— 失败次数本身就是有用的信息。</summary>
-    public void Record(string providerId, int? promptTokens, int? completionTokens, bool answered,
-                       int? cachedTokens = null)
+    public void Record(string providerId, string? model, int? promptTokens, int? completionTokens,
+                       bool answered, int? cachedTokens = null)
     {
         if (string.IsNullOrWhiteSpace(providerId))
             return;
+
+        var id = KeyOf(providerId, model);
 
         // 按**小时**分桶：日/周的统计从小时桶里聚合出来。这样「今天」能按时段看，
         // 而按天/按月的视图一点不受影响。
@@ -126,10 +145,10 @@ public sealed class UsageStore
                 _days[day] = providers;
             }
 
-            if (!providers.TryGetValue(providerId, out var counters))
+            if (!providers.TryGetValue(id, out var counters))
             {
                 counters = new UsageCounters();
-                providers[providerId] = counters;
+                providers[id] = counters;
             }
 
             counters.Requests++;

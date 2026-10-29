@@ -933,14 +933,14 @@ public sealed class ModelDebate
         {
             var result = await _client.JudgeAsync(provider, instruction, snapshot, token).ConfigureAwait(false);
 
-            _usage?.Record(provider.Id, result.PromptTokens, result.CompletionTokens,
+            _usage?.Record(provider.Id, provider.Model, result.PromptTokens, result.CompletionTokens,
                 result.Outcome == ModelCallOutcome.Answered, result.CachedTokens);
 
             return result.Outcome == ModelCallOutcome.Answered ? result : null;
         }
         catch
         {
-            _usage?.Record(provider.Id, null, null, answered: false);
+            _usage?.Record(provider.Id, provider.Model, null, null, answered: false);
             return null;
         }
     }
@@ -953,14 +953,14 @@ public sealed class ModelDebate
                 .AskAsync(provider, SystemPrompt, prompt, token)
                 .ConfigureAwait(false);
 
-            _usage?.Record(provider.Id, info.PromptTokens, info.CompletionTokens,
+            _usage?.Record(provider.Id, provider.Model, info.PromptTokens, info.CompletionTokens,
                 info.Outcome == ModelCallOutcome.Answered, info.CachedTokens);
 
             return text;
         }
         catch
         {
-            _usage?.Record(provider.Id, null, null, answered: false);
+            _usage?.Record(provider.Id, provider.Model, null, null, answered: false);
             return null;
         }
     }

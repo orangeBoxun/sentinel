@@ -859,7 +859,7 @@
                         <StackPanel DockPanel.Dock="Top">
                             <TextBlock Style="{StaticResource H1}" Text="用量" />
                             <TextBlock Style="{StaticResource Hint}" Margin="0,7,0,0" TextWrapping="Wrap"
-                                       Text="按服务商统计判定请求。token 只统计服务商自己回的 usage —— 有的中转站不回，那部分只记请求数。数据存在日志目录的 usage.json 里。" />
+                                       Text="按服务商和模型统计判定请求 —— 一个服务商换过几个模型，用量分开记。token 只统计服务商自己回的 usage，有的中转站不回，那部分只记请求数。数据存在日志目录的 usage.json 里。" />
 
                             <WrapPanel Margin="0,14,0,0">
                                 <TextBlock Text="时间" VerticalAlignment="Center" Margin="0,0,6,0"
@@ -870,6 +870,11 @@
                                 <TextBlock Text="供应商" VerticalAlignment="Center" Margin="0,0,6,0"
                                            Foreground="{StaticResource TextSecondary}" />
                                 <ComboBox x:Name="UsageProviderBox" DisplayMemberPath="Display" Width="170"
+                                          Margin="0,0,14,0" SelectionChanged="UsageFilter_Changed" />
+
+                                <TextBlock Text="模型" VerticalAlignment="Center" Margin="0,0,6,0"
+                                           Foreground="{StaticResource TextSecondary}" />
+                                <ComboBox x:Name="UsageModelBox" DisplayMemberPath="Display" Width="200"
                                           Margin="0,0,14,0" SelectionChanged="UsageFilter_Changed" />
 
                                 <TextBlock Text="指标" VerticalAlignment="Center" Margin="0,0,6,0"

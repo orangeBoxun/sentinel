@@ -29,8 +29,8 @@ public sealed class UsageTests : IDisposable
     {
         var store = new UsageStore(_path);
 
-        store.Record("glm", 1200, 80, answered: true);
-        store.Record("glm", null, null, answered: false);   // 超时那次：没有 usage
+        store.Record("glm", null, 1200, 80, answered: true);
+        store.Record("glm", null, null, null, answered: false);   // 超时那次：没有 usage
 
         var today = store.Since(1)["glm"];
 
@@ -45,8 +45,8 @@ public sealed class UsageTests : IDisposable
     public void 换一个实例读同一个文件_数字还在()
     {
         var first = new UsageStore(_path);
-        first.Record("a", 10, 5, answered: true);
-        first.Record("b", 20, 7, answered: true);
+        first.Record("a", null, 10, 5, answered: true);
+        first.Record("b", null, 20, 7, answered: true);
 
         var second = new UsageStore(_path);
         var week = second.Since(7);
@@ -60,9 +60,9 @@ public sealed class UsageTests : IDisposable
     {
         var store = new UsageStore(_path);
 
-        store.Record("cheap", 100, 10, answered: true);
-        store.Record("expensive", 9000, 300, answered: true);
-        store.Record("expensive", 8000, 250, answered: true);
+        store.Record("cheap", null, 100, 10, answered: true);
+        store.Record("expensive", null, 9000, 300, answered: true);
+        store.Record("expensive", null, 8000, 250, answered: true);
 
         var today = store.Since(1);
 
@@ -76,7 +76,7 @@ public sealed class UsageTests : IDisposable
     public void 按天摊开_没有记录的那几天也占一格()
     {
         var store = new UsageStore(_path);
-        store.Record("a", 10, 5, answered: true);
+        store.Record("a", null, 10, 5, answered: true);
 
         var daily = store.Daily(7);
 
@@ -109,6 +109,25 @@ public sealed class UsageTests : IDisposable
     }
 
     [Fact]
+    public void 同一个服务商的各个模型分开记()
+    {
+        var store = new UsageStore(_path);
+
+        store.Record("p", "model-a", 10, 1, answered: true);
+        store.Record("p", "model-b", 20, 2, answered: true);
+
+        var week = store.Since(7);
+
+        Assert.Equal(1, week["p|model-a"].Requests);
+        Assert.Equal(22, week["p|model-b"].PromptTokens + week["p|model-b"].CompletionTokens);
+
+        Assert.Equal(("p", "model-a"), UsageStore.SplitKey("p|model-a"));
+
+        // 老记录没有模型那一层：键就是服务商 Id。
+        Assert.Equal(("p", (string?)null), UsageStore.SplitKey("p"));
+    }
+
+    [Fact]
     public void 文件坏了就当没有_不影响监控()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
@@ -119,7 +138,7 @@ public sealed class UsageTests : IDisposable
         Assert.Empty(store.Since(1));
 
         // 还能继续记
-        store.Record("a", 1, 2, answered: true);
+        store.Record("a", null, 1, 2, answered: true);
         Assert.Equal(1, new UsageStore(_path).Since(1)["a"].Requests);
     }
 }

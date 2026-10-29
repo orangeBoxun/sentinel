@@ -343,7 +343,7 @@ public sealed class ModelSupervisor : IModelSupervisor
                         .JudgeAsync(provider, ProbeInstruction(), ProbeSnapshot(), CancellationToken.None)
                         .ConfigureAwait(false);
 
-                    _usage?.Record(provider.Id, result.PromptTokens, result.CompletionTokens,
+                    _usage?.Record(provider.Id, provider.Model, result.PromptTokens, result.CompletionTokens,
                         result.Outcome == ModelCallOutcome.Answered);
 
                     if (result.Outcome == ModelCallOutcome.Answered)
@@ -720,7 +720,7 @@ public sealed class ModelSupervisor : IModelSupervisor
                 result = new ModelCallResult(ModelCallOutcome.NoAnswer, Message: $"抛异常：{ex.Message}");
             }
 
-            _usage?.Record(provider.Id, result.PromptTokens, result.CompletionTokens,
+            _usage?.Record(provider.Id, provider.Model, result.PromptTokens, result.CompletionTokens,
                 result.Outcome == ModelCallOutcome.Answered);
 
             asked.Add((provider, result));
@@ -782,11 +782,11 @@ public sealed class ModelSupervisor : IModelSupervisor
             }
             catch
             {
-                _usage?.Record(provider.Id, null, null, answered: false);
+                _usage?.Record(provider.Id, provider.Model, null, null, answered: false);
                 continue;   // 抛异常 = 它这次没意见
             }
 
-            _usage?.Record(provider.Id, result.PromptTokens, result.CompletionTokens,
+            _usage?.Record(provider.Id, provider.Model, result.PromptTokens, result.CompletionTokens,
                 result.Outcome == ModelCallOutcome.Answered);
 
             if (result.Outcome == ModelCallOutcome.Answered)

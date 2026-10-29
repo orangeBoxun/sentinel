@@ -114,7 +114,13 @@ internal static class SupervisionCheck
 
         // 分出两件完全不同的事：模型说"不违规"（正常，只是我挑的页面不够典型），
         // 还是模型说"违规"而链条没把它变成拦截（那是真 bug）。
-        var held = supervisor.Lookup("r", GamePage);
+        // 缓存键里含禁令文字，这里要和规则引擎用的是同一句。
+        var ruleInstruction = string.Join("\n", config.Targets
+            .SelectMany(t => t.Rules)
+            .First(r => r.Id == "r")
+            .Match.Patterns);
+
+        var held = supervisor.Lookup("r", ruleInstruction, GamePage);
 
         Console.WriteLine();
         Console.WriteLine($"监督层现在记着的判定: {held.Kind}"

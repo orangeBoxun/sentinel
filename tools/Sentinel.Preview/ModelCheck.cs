@@ -216,9 +216,11 @@ internal static class ModelCheck
         Console.WriteLine($"调换顺序   : {string.Join(" → ", beforeOrder)}  ⇒  {string.Join(" → ", afterOrder)}");
         ok &= afterOrder.Count == 2 && afterOrder[0] == beforeOrder[1] && afterOrder[1] == beforeOrder[0];
 
-        // 「用量」页：先造两条记录，确认三张图真的画了东西
-        state.Monitor.Usage.Record("m1", 1200, 80, answered: true);
-        state.Monitor.Usage.Record("m1", null, null, answered: false);
+        // 「用量」页：先造记录（带模型名），确认三张图真的画了东西、也真的分到模型头上
+        state.Monitor.Usage.Record("m1", "glm-4-flash", 1200, 80, answered: true);
+        state.Monitor.Usage.Record("m1", "glm-4-flash", null, null, answered: false);
+        state.Monitor.Usage.Record("m1", "glm-4-air", 300, 20, answered: true);
+        state.Monitor.Usage.Record("m2", "deepseek-flash", 500, 30, answered: true);
 
         ((RadioButton)window.FindName("ModelTabUsage")!).IsChecked = true;
         Pump();
@@ -238,6 +240,37 @@ internal static class ModelCheck
         var tipOpen = window.ShowUsageTipForCheck();
         Console.WriteLine($"悬浮窗     : {(tipOpen ? "能弹出来" : "弹不出来")}");
         ok &= tipOpen;
+
+        // 供应商/模型筛选：卡片要跟着变，模型下拉框要列出这个供应商用过的模型
+        static int Num(string text) => int.Parse(new string(text.Where(char.IsDigit).ToArray()));
+
+        var providerBox = (ComboBox)window.FindName("UsageProviderBox")!;
+        var modelBox = (ComboBox)window.FindName("UsageModelBox")!;
+        var requestsText = (TextBlock)window.FindName("UsageRequestsText")!;
+
+        providerBox.SelectedIndex = 0;
+        Pump();
+        var allRequests = Num(requestsText.Text);
+
+        providerBox.SelectedIndex = 1;   // m1
+        Pump();
+        var providerRequests = Num(requestsText.Text);
+        var modelOptions = modelBox.Items.Count;
+
+        modelBox.SelectedIndex = 1;      // 某一个具体模型
+        Pump();
+        var modelRequests = Num(requestsText.Text);
+
+        Console.WriteLine($"筛选       : 全部 {allRequests} / m1 {providerRequests} / 该模型 {modelRequests}"
+                          + $"，模型下拉 {modelOptions} 项");
+
+        ok &= modelBox.IsEnabled;
+        ok &= modelOptions >= 3;                       // 全部 + 至少两个用过的模型
+        ok &= allRequests >= providerRequests;
+        ok &= providerRequests > modelRequests;        // 单模型一定比整个供应商少
+
+        providerBox.SelectedIndex = 0;
+        Pump();
 
         // 切回「所有供应商」，确认来回切不炸
         ((RadioButton)window.FindName("ModelTabProviders")!).IsChecked = true;

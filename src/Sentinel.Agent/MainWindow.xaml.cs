@@ -2097,8 +2097,15 @@ public partial class MainWindow : Window
 
     private void UsageFilter_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (!_buildingUsageFilters && _usageFiltersBuilt)
-            RenderUsage();
+        if (_buildingUsageFilters || !_usageFiltersBuilt)
+            return;
+
+        // 模型列表跟着服务商走：换供应商时要重列它的模型。
+        if (ReferenceEquals(sender, UsageProviderBox))
+            RebuildUsageModelFilter((UsageProviderBox.SelectedItem as Choice<string?>)?.Value);
+
+        RenderUsage();
+        RefreshUsageTable();
     }
 
     /// <summary>
@@ -2179,11 +2186,57 @@ public partial class MainWindow : Window
 
             UsageMetricBox.SelectedIndex = 0;
 
+            RebuildUsageModelFilter(null);
+
             _usageFiltersBuilt = true;
         }
         finally
         {
             _buildingUsageFilters = false;
+        }
+    }
+
+    /// <summary>
+    /// 模型那一层的下拉框 —— 跟着服务商走。选项来自**用过的**模型（历史记录里出现过的）
+    /// 加上当前配置里的那个，所以换过模型之后旧数据也还能翻出来。
+    /// </summary>
+    private void RebuildUsageModelFilter(string? providerId)
+    {
+        var previous = (UsageModelBox.SelectedItem as Choice<string?>)?.Value;
+
+        var options = new List<Choice<string?>> { new(null, "全部模型") };
+
+        if (providerId is not null)
+        {
+            var models = _state.Monitor.Usage.Since(120)
+                .Keys
+                .Select(Sentinel.Core.Model.UsageStore.SplitKey)
+                .Where(k => k.ProviderId == providerId && k.Model is not null)
+                .Select(k => k.Model!)
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(m => m, StringComparer.Ordinal)
+                .ToList();
+
+            var configured = _state.Config.Models.FirstOrDefault(m => m.Id == providerId)?.Model;
+
+            if (!string.IsNullOrWhiteSpace(configured) && !models.Contains(configured))
+                models.Add(configured);
+
+            options.AddRange(models.Select(m => new Choice<string?>(m, m)));
+        }
+
+        var wasBuilding = _buildingUsageFilters;
+        _buildingUsageFilters = true;
+
+        try
+        {
+            UsageModelBox.ItemsSource = options;
+            UsageModelBox.SelectedItem = options.FirstOrDefault(o => o.Value == previous) ?? options[0];
+            UsageModelBox.IsEnabled = providerId is not null;
+        }
+        finally
+        {
+            _buildingUsageFilters = wasBuilding;
         }
     }
 
@@ -2195,6 +2248,7 @@ public partial class MainWindow : Window
         var metric = (UsageMetricBox.SelectedItem as Choice<string>)?.Value ?? "requests";
         var metricLabel = (UsageMetricBox.SelectedItem as Choice<string>)?.Display ?? "请求数";
         var providerId = (UsageProviderBox.SelectedItem as Choice<string?>)?.Value;
+        var model = providerId is null ? null : (UsageModelBox.SelectedItem as Choice<string?>)?.Value;
 
         // 0 = 今天：按小时摊开（00:00 到现在）；其余按天。
         List<(string Label, IReadOnlyDictionary<string, Sentinel.Core.Model.UsageCounters> Providers)> buckets =
@@ -2202,18 +2256,53 @@ public partial class MainWindow : Window
                 ? store.Hourly().Select(b => (b.Slot, b.Providers)).ToList()
                 : store.Daily(range).Select(b => (b.Day, b.Providers)).ToList();
 
-        var daily = buckets;
+        bool Match(string key)
+        {
+            var (p, m) = Sentinel.Core.Model.UsageStore.SplitKey(key);
 
-        var ids = daily
-            .SelectMany(d => d.Providers.Keys)
-            .Distinct()
-            .OrderBy(id => id, StringComparer.Ordinal)
+            return (providerId is null || p == providerId)
+                   && (model is null || m == model);
+        }
+
+        var daily = buckets
+            .Select(b =>
+            {
+                var filtered = new Dictionary<string, Sentinel.Core.Model.UsageCounters>(StringComparer.Ordinal);
+
+                foreach (var (key, counters) in b.Providers)
+                    if (Match(key))
+                        filtered[key] = counters;
+
+                return (b.Label, Providers: (IReadOnlyDictionary<string, Sentinel.Core.Model.UsageCounters>)filtered);
+            })
             .ToList();
 
-        var shown = providerId is null ? ids : ids.Where(id => id == providerId).ToList();
+        // 分组：全部供应商 → 按服务商；选了服务商 → 按模型；两样都选了 → 一条线。
+        var byPair = providerId is not null && model is not null;
 
-        string NameOf(string id) =>
+        string GroupOf(string key)
+        {
+            var (p, m) = Sentinel.Core.Model.UsageStore.SplitKey(key);
+
+            return byPair ? Sentinel.Core.Model.UsageStore.KeyOf(p, m)
+                 : providerId is not null ? m ?? "（升级前的记录）"
+                 : p;
+        }
+
+        string NameOfProvider(string id) =>
             _state.Config.Models.FirstOrDefault(m => m.Id == id)?.Name ?? $"(已删除：{id})";
+
+        string GroupLabel(string group) =>
+            byPair ? $"{NameOfProvider(providerId!)} / {model}"
+            : providerId is not null ? group
+            : NameOfProvider(group);
+
+        var groups = daily
+            .SelectMany(d => d.Providers.Keys)
+            .Select(GroupOf)
+            .Distinct()
+            .OrderBy(g => g, StringComparer.Ordinal)
+            .ToList();
 
         double MetricOf(Sentinel.Core.Model.UsageCounters c) => metric switch
         {
@@ -2222,36 +2311,55 @@ public partial class MainWindow : Window
             _ => c.Requests,
         };
 
-        double ValueOn(string id, (string Label, IReadOnlyDictionary<string, Sentinel.Core.Model.UsageCounters> Providers) bucket) =>
-            bucket.Providers.TryGetValue(id, out var counters) ? MetricOf(counters) : 0;
+        double ValueOn(string group, (string Label, IReadOnlyDictionary<string, Sentinel.Core.Model.UsageCounters> Providers) bucket)
+        {
+            double sum = 0;
+
+            foreach (var (key, counters) in bucket.Providers)
+                if (GroupOf(key) == group)
+                    sum += MetricOf(counters);
+
+            return sum;
+        }
 
         var labels = daily
             .Select(d => range == 0 ? d.Label : d.Label.Length >= 10 ? d.Label[5..] : d.Label)
             .ToList();
 
-        var series = shown
-            .Select((id, index) => new Charts.Series(
-                NameOf(id), Charts.ColorOf(index), daily.Select(d => ValueOn(id, d)).ToArray()))
+        var series = groups
+            .Select((g, index) => new Charts.Series(
+                GroupLabel(g), Charts.ColorOf(index), daily.Select(d => ValueOn(g, d)).ToArray()))
             .ToList();
 
+        var scope = providerId is null
+            ? "全部供应商"
+            : model is null
+                ? NameOfProvider(providerId)
+                : $"{NameOfProvider(providerId)} / {model}";
+
         UsageLineTitle.Text = range == 0
-            ? $"今天（按小时 · {metricLabel}）"
-            : $"每天（{metricLabel}）";
+            ? $"今天（按小时 · {metricLabel} · {scope}）"
+            : $"每天（{metricLabel} · {scope}）";
+
         var span = range == 0 ? "今天" : range == 7 ? "近 7 天" : "近 30 天";
 
-        UsageBarTitle.Text = $"各服务商合计（{span} · {metricLabel}）";
+        UsageBarTitle.Text = providerId is null
+            ? $"各服务商合计（{span} · {metricLabel}）"
+            : model is null ? $"各模型合计（{span} · {metricLabel}）" : $"合计（{span} · {metricLabel}）";
+
         UsagePieTitle.Text = $"占比（{span} · {metricLabel}）";
 
+        // ---- 汇总（卡片）只算筛选范围内的
         var rangeTotals = new Dictionary<string, Sentinel.Core.Model.UsageCounters>(StringComparer.Ordinal);
 
         foreach (var bucket in daily)
         {
-            foreach (var (id, counters) in bucket.Providers)
+            foreach (var (key, counters) in bucket.Providers)
             {
-                if (!rangeTotals.TryGetValue(id, out var sum))
+                if (!rangeTotals.TryGetValue(key, out var sum))
                 {
                     sum = new Sentinel.Core.Model.UsageCounters();
-                    rangeTotals[id] = sum;
+                    rangeTotals[key] = sum;
                 }
 
                 sum.Requests += counters.Requests;
@@ -2259,6 +2367,8 @@ public partial class MainWindow : Window
                 sum.PromptTokens += counters.PromptTokens;
                 sum.CompletionTokens += counters.CompletionTokens;
                 sum.Reported += counters.Reported;
+                sum.CachedTokens += counters.CachedTokens;
+                sum.CacheReported += counters.CacheReported;
             }
         }
 
@@ -2280,12 +2390,14 @@ public partial class MainWindow : Window
         double cachedHits = 0;
         double cachedBase = 0;
 
-        foreach (var (id, counters) in rangeTotals)
+        foreach (var (key, counters) in rangeTotals)
         {
             if (counters.CacheReported == 0)
                 continue;
 
-            var format = _state.Config.Models.FirstOrDefault(m => m.Id == id)?.Format;
+            var (pid, _) = Sentinel.Core.Model.UsageStore.SplitKey(key);
+
+            var format = _state.Config.Models.FirstOrDefault(m => m.Id == pid)?.Format;
 
             cachedHits += counters.CachedTokens;
             cachedBase += format == Sentinel.Core.Models.ApiFormat.Anthropic
@@ -2297,11 +2409,11 @@ public partial class MainWindow : Window
 
         Charts.Line(UsageLineChart, labels, series, index =>
         {
-            var lines = shown
-                .Select(id => $"{NameOf(id)}：{ValueOn(id, daily[index]):N0}")
+            var lines = groups
+                .Select(g => $"{GroupLabel(g)}：{ValueOn(g, daily[index]):N0}")
                 .ToList();
 
-            lines.Add($"合计：{shown.Sum(id => ValueOn(id, daily[index])):N0}");
+            lines.Add($"合计：{groups.Sum(g => ValueOn(g, daily[index])):N0}");
 
             return new Charts.Tip(labels[index], lines);
         });
@@ -2332,27 +2444,37 @@ public partial class MainWindow : Window
             UsageLineLegend.Children.Add(entry);
         }
 
-        var totals = shown
-            .Select(id => (Label: NameOf(id), Value: daily.Sum(d => ValueOn(id, d))))
+        var totals = groups
+            .Select(g => (Label: GroupLabel(g), Value: daily.Sum(d => ValueOn(g, d))))
             .ToList();
 
         var grandTotal = totals.Sum(t => t.Value);
 
         Charts.Tip TipFor(int index)
         {
-            var id = shown[index];
-            var counters = rangeTotals.GetValueOrDefault(id);
+            var group = groups[index];
+
+            var counters = new Sentinel.Core.Model.UsageCounters();
+
+            foreach (var (key, c) in rangeTotals)
+            {
+                if (GroupOf(key) != group)
+                    continue;
+
+                counters.Requests += c.Requests;
+                counters.Failures += c.Failures;
+                counters.PromptTokens += c.PromptTokens;
+                counters.CompletionTokens += c.CompletionTokens;
+            }
+
             var share = grandTotal > 0 ? totals[index].Value / grandTotal : 0;
 
             var lines = new List<string> { $"占比 {share:P0}" };
 
-            if (counters is not null)
-            {
-                lines.Add($"请求 {counters.Requests:N0} 次 · 失败 {counters.Failures:N0} 次");
-                lines.Add($"token {counters.PromptTokens + counters.CompletionTokens:N0}");
-            }
+            lines.Add($"请求 {counters.Requests:N0} 次 · 失败 {counters.Failures:N0} 次");
+            lines.Add($"token {counters.PromptTokens + counters.CompletionTokens:N0}");
 
-            return new Charts.Tip(NameOf(id), lines);
+            return new Charts.Tip(totals[index].Label, lines);
         }
 
         Charts.Bars(UsageBarChart, totals, TipFor);
@@ -2361,18 +2483,41 @@ public partial class MainWindow : Window
         ModelUsageStatus.Text = totals.Sum(t => t.Value) <= 0
             ? "这个范围内还没有用量记录 —— 模型监督判过一次之后这里才有数据。"
             : "一次判定请求算一次；「失败」是没拿到判定的那些（超时、连不上、5xx、格式看不懂）。"
-              + "token 只统计服务商回了 usage 的请求；升级前没有时段信息的记录算在 00:00。";
+              + "token 只统计服务商回了 usage 的请求；升级前没有模型信息的记录算在「升级前的记录」里。";
     }
 
     private void RefreshUsageTable()
     {
         var store = _state.Monitor.Usage;
 
-        var today = store.Since(1);
-        var week = store.Since(7);
-        var month = store.Since(30);
+        var providerId = (UsageProviderBox.SelectedItem as Choice<string?>)?.Value;
+        var model = providerId is null ? null : (UsageModelBox.SelectedItem as Choice<string?>)?.Value;
 
-        var ids = today.Keys
+        bool Match(string key)
+        {
+            var (p, m) = Sentinel.Core.Model.UsageStore.SplitKey(key);
+
+            return (providerId is null || p == providerId)
+                   && (model is null || m == model);
+        }
+
+        Dictionary<string, Sentinel.Core.Model.UsageCounters> Filter(
+            IReadOnlyDictionary<string, Sentinel.Core.Model.UsageCounters> from)
+        {
+            var filtered = new Dictionary<string, Sentinel.Core.Model.UsageCounters>(StringComparer.Ordinal);
+
+            foreach (var (key, counters) in from)
+                if (Match(key))
+                    filtered[key] = counters;
+
+            return filtered;
+        }
+
+        var today = Filter(store.Since(1));
+        var week = Filter(store.Since(7));
+        var month = Filter(store.Since(30));
+
+        var keys = today.Keys
             .Concat(week.Keys)
             .Concat(month.Keys)
             .Distinct()
@@ -2381,15 +2526,18 @@ public partial class MainWindow : Window
 
         var rows = new List<UsageRow>();
 
-        foreach (var id in ids)
+        foreach (var key in keys)
         {
-            var provider = _state.Config.Models.FirstOrDefault(m => m.Id == id);
+            var (pid, mdl) = Sentinel.Core.Model.UsageStore.SplitKey(key);
+            var provider = _state.Config.Models.FirstOrDefault(m => m.Id == pid);
+
+            var name = provider is null ? $"(已删除：{pid})" : provider.Name;
 
             rows.Add(new UsageRow(
-                provider is null ? $"(已删除：{id})" : $"{provider.Name}（{provider.Model}）",
-                FormatUsage(today.GetValueOrDefault(id)),
-                FormatUsage(week.GetValueOrDefault(id)),
-                FormatUsage(month.GetValueOrDefault(id))));
+                mdl is null ? $"{name}（升级前的记录）" : $"{name} / {mdl}",
+                FormatUsage(today.GetValueOrDefault(key)),
+                FormatUsage(week.GetValueOrDefault(key)),
+                FormatUsage(month.GetValueOrDefault(key))));
         }
 
         if (rows.Count > 0)
