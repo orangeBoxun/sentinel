@@ -36,6 +36,7 @@ public sealed record ModelCacheEntry(
     bool ByAddress,
     string RuleId,
     string? Url,
+    string? Title,
     string Source,
     bool Blocked,
     string? Reason,
@@ -120,6 +121,7 @@ public sealed class ModelSupervisor : IModelSupervisor
         ModelVerdict Verdict,
         string RuleId,
         string? Url,
+        string? Title,
         string Source,
         DateTimeOffset StoredAt,
         DateTimeOffset LastUsedAt,
@@ -270,7 +272,7 @@ public sealed class ModelSupervisor : IModelSupervisor
 
             foreach (var (key, slot) in _verdicts)
             {
-                list.Add(new ModelCacheEntry(key, false, slot.RuleId, slot.Url, slot.Source,
+                list.Add(new ModelCacheEntry(key, false, slot.RuleId, slot.Url, slot.Title, slot.Source,
                     slot.Verdict.IsBlocked, slot.Verdict.Reason,
                     slot.StoredAt, slot.LastUsedAt, slot.Hits,
                     now - slot.StoredAt > ContentVerdictLifetime));
@@ -278,7 +280,7 @@ public sealed class ModelSupervisor : IModelSupervisor
 
             foreach (var (key, slot) in _byAddress)
             {
-                list.Add(new ModelCacheEntry(key, true, slot.RuleId, slot.Url, slot.Source,
+                list.Add(new ModelCacheEntry(key, true, slot.RuleId, slot.Url, slot.Title, slot.Source,
                     slot.Verdict.IsBlocked, slot.Verdict.Reason,
                     slot.StoredAt, slot.LastUsedAt, slot.Hits,
                     now - slot.StoredAt > VerdictLifetime));
@@ -639,7 +641,7 @@ public sealed class ModelSupervisor : IModelSupervisor
                     ? $"{answeredBy.Name} / {answeredBy.Model}"
                     : "";
 
-                Store(signature, key, ruleId, snapshot.Url, source, answer.Violates
+                Store(signature, key, ruleId, snapshot.Url, snapshot.Title, source, answer.Violates
                     ? new ModelVerdict(ModelVerdictKind.Blocked, answer.Reason)
                     : ModelVerdict.Allowed);
 
@@ -927,7 +929,8 @@ public sealed class ModelSupervisor : IModelSupervisor
         return new ChainRun(answer, answeredBy, failedAt, failure, stableFailedAt, stableFailure);
     }
 
-    private void Store(string signature, string key, string ruleId, string? url, string source, ModelVerdict verdict)
+    private void Store(string signature, string key, string ruleId, string? url, string? title,
+        string source, ModelVerdict verdict)
     {
         var now = DateTimeOffset.Now;
 
@@ -939,7 +942,7 @@ public sealed class ModelSupervisor : IModelSupervisor
             // 命中过多少次要带过去：重新判一次不代表"这条缓存没被用过"。
             var hits = _verdicts.TryGetValue(key, out var previous) ? previous.Hits : 0;
 
-            _verdicts[key] = new CacheSlot(verdict, ruleId, url, source, now, now, hits);
+            _verdicts[key] = new CacheSlot(verdict, ruleId, url, title, source, now, now, hits);
 
             // 判定结果动了 —— 循环那边用这个数字知道"该再看一眼了"。
             _version++;
@@ -963,7 +966,7 @@ public sealed class ModelSupervisor : IModelSupervisor
 
             var addressHits = _byAddress.TryGetValue(addressKey, out var oldAddress) ? oldAddress.Hits : 0;
 
-            _byAddress[addressKey] = new CacheSlot(verdict, ruleId, url, source, now, now, addressHits);
+            _byAddress[addressKey] = new CacheSlot(verdict, ruleId, url, title, source, now, now, addressHits);
 
             while (_addressOrder.Count > MaxEntries)
                 _byAddress.Remove(_addressOrder.Dequeue());

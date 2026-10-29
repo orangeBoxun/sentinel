@@ -286,9 +286,9 @@ internal static class ModelCheck
 
         window.RenderCacheForCheck(new List<Sentinel.Core.Model.ModelCacheEntry>
         {
-            new("k1", false, "r", "https://example.com/a", "智谱 / GLM-4-Flash", true,
+            new("k1", false, "r", "https://example.com/a", "以太网是什么 - 哔哩哔哩", "智谱 / GLM-4-Flash", true,
                 "和游戏有关的页面", now.AddMinutes(-3), now, 4, false),
-            new("k2", true, "r", "https://example.com/b", "DeepSeek / deepseek-flash", false,
+            new("k2", true, "r", "https://example.com/b", "asyncio 官方文档", "DeepSeek / deepseek-flash", false,
                 "技术文档", now.AddMinutes(-40), now.AddMinutes(-10), 2, true),
         });
 
@@ -300,6 +300,22 @@ internal static class ModelCheck
         Console.WriteLine($"缓存渲染   : {cacheList.Children.Count} 行 / 详情 {cacheDetail.Length} 字");
         ok &= cacheList.Children.Count == 2;
         ok &= cacheDetail.Contains("智谱");
+
+        // 顺手把缓存页画成图，布局问题不用靠猜。
+        var bmpWidth = (int)Math.Max(1, window.ActualWidth);
+        var bmpHeight = (int)Math.Max(1, window.ActualHeight);
+        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
+            bmpWidth, bmpHeight, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        bitmap.Render(window);
+
+        var png = Path.Combine(workDir, "models-cache.png");
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+
+        using (var stream = File.Create(png))
+            encoder.Save(stream);
+
+        Console.WriteLine($"缓存页截图 : {png}");
 
         // 切回「所有供应商」，确认来回切不炸
         ((RadioButton)window.FindName("ModelTabProviders")!).IsChecked = true;

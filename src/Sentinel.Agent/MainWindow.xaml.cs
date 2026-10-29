@@ -2703,52 +2703,58 @@ public partial class MainWindow : Window
     private UIElement BuildCacheRow(Sentinel.Core.Model.ModelCacheEntry entry)
     {
         var accent = (System.Windows.Media.Brush)FindResource(entry.Blocked ? "Danger" : "Success");
+        var secondary = (System.Windows.Media.Brush)FindResource("TextSecondary");
 
-        var header = new StackPanel { Orientation = Orientation.Horizontal };
+        // 页面标题放最醒目：一行缓存最先要认出来的是"这是哪一页"，
+        // 规则名每条都一样，放在下面一行当注解就够了。
+        var title = new TextBlock
+        {
+            Text = string.IsNullOrWhiteSpace(entry.Title)
+                ? (string.IsNullOrWhiteSpace(entry.Url) ? "（没有标题）" : entry.Url)
+                : entry.Title,
+            FontSize = 13.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (System.Windows.Media.Brush)FindResource(entry.Expired ? "TextSecondary" : "TextPrimary"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
 
-        header.Children.Add(new TextBlock
+        var labels = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 3, 0, 0) };
+
+        labels.Children.Add(new TextBlock
         {
             Text = entry.Blocked ? "违规" : "放行",
             Foreground = accent,
             FontWeight = FontWeights.SemiBold,
             FontSize = 12,
-            Margin = new Thickness(0, 0, 8, 0),
             VerticalAlignment = VerticalAlignment.Center,
         });
 
-        header.Children.Add(new TextBlock
+        labels.Children.Add(new TextBlock
         {
-            Text = RuleNameOf(entry.RuleId),
-            FontWeight = FontWeights.SemiBold,
-            Foreground = (System.Windows.Media.Brush)FindResource(entry.Expired ? "TextSecondary" : "TextPrimary"),
-            TextTrimming = TextTrimming.CharacterEllipsis,
+            Text = "  ·  " + RuleNameOf(entry.RuleId)
+                   + (string.IsNullOrWhiteSpace(entry.Source) ? "" : "  ·  " + entry.Source),
+            FontSize = 12,
+            Foreground = secondary,
             VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
         });
 
         if (entry.Expired)
-            header.Children.Add(CacheBadge("已过期"));
+            labels.Children.Add(CacheBadge("已过期"));
 
         if (entry.ByAddress)
-            header.Children.Add(CacheBadge("按地址（60 秒）"));
+            labels.Children.Add(CacheBadge("按地址（60 秒）"));
 
         var body = new StackPanel();
-        body.Children.Add(header);
-
-        body.Children.Add(new TextBlock
-        {
-            Text = string.IsNullOrWhiteSpace(entry.Source) ? "来源：不明（旧记录）" : $"来源：{entry.Source}",
-            FontSize = 12,
-            Foreground = (System.Windows.Media.Brush)FindResource("TextSecondary"),
-            Margin = new Thickness(0, 4, 0, 0),
-            TextWrapping = TextWrapping.Wrap,
-        });
+        body.Children.Add(title);
+        body.Children.Add(labels);
 
         body.Children.Add(new TextBlock
         {
             Text = (string.IsNullOrWhiteSpace(entry.Url) ? "（没有网址，按内容指纹）" : ShortUrl(entry.Url))
                    + $" · {Ago(entry.LastUsedAt)}用过 · 复用 {entry.Hits} 次",
             FontSize = 12,
-            Foreground = (System.Windows.Media.Brush)FindResource("TextSecondary"),
+            Foreground = secondary,
             Margin = new Thickness(0, 2, 0, 0),
             TextTrimming = TextTrimming.CharacterEllipsis,
         });
@@ -2805,6 +2811,9 @@ public partial class MainWindow : Window
         CacheRemoveButton.Visibility = Visibility.Visible;
 
         var text = new System.Text.StringBuilder();
+
+        text.AppendLine(string.IsNullOrWhiteSpace(entry.Title) ? "（没有标题）" : entry.Title);
+        text.AppendLine();
 
         text.AppendLine(entry.Blocked ? "判定：违规（会拦）" : "判定：放行");
         text.AppendLine($"规则：{RuleNameOf(entry.RuleId)}");

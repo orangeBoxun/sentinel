@@ -1245,6 +1245,7 @@ public class ModelTests
         Assert.True(entry.Blocked);
         Assert.Equal("r", entry.RuleId);
         Assert.Contains("cheap", entry.Source);
+        Assert.Equal("标题", entry.Title);
         Assert.Equal("原因", entry.Reason);
         Assert.False(entry.Expired);
         Assert.True(entry.Hits >= 1);         // Lookup 那一次就算复用
