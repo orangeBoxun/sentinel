@@ -709,11 +709,13 @@ public class ModelTests
         return config;
     }
 
-    private static ModelSupervisor ChainSupervisor(AppConfig config, HttpMessageHandler handler) =>
+    private static ModelSupervisor ChainSupervisor(
+        AppConfig config, HttpMessageHandler handler, TimeSpan? revalidateAfter = null) =>
         new(() => config,
             new ModelClient(new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) }),
             // 公网那几趟探测别真发出去：测试里假定"网是通的"。
-            new Connectivity(get: (_, _) => Task.FromResult(true)));
+            new Connectivity(get: (_, _) => Task.FromResult(true)),
+            revalidateAfter: revalidateAfter);
 
     [Fact]
     public async Task 责任链_便宜的说违规就地拦下_不再问贵的()
@@ -1225,6 +1227,30 @@ public class ModelTests
 
         // 同样的内容、同样的链，只改了禁令 —— 必须重新判。
         Assert.Equal(ModelVerdictKind.Unknown, supervisor.Lookup("r", "改过的禁令", page).Kind);
+    }
+
+    [Fact]
+    public async Task 缓存的违规结论会定期重问_模型改主意就解封()
+    {
+        // 用户报的："模型明明说不违规，为什么还被拦着。" —— 那是缓存里的一条旧违规。
+        // 违规结论先照用（安全方向），但到点要重问一次，别把页面锁到缓存过期。
+        var config = ChainConfig(("cheap", true));
+        var verdicts = new Dictionary<string, bool> { ["cheap"] = true };
+        var handler = new PerModelHandler(verdicts);
+
+        var supervisor = ChainSupervisor(config, handler, revalidateAfter: TimeSpan.Zero);
+
+        supervisor.Request("r", "禁令", Snapshot());
+        await WaitForAnswer(supervisor);
+
+        Assert.Equal(ModelVerdictKind.Blocked, supervisor.Lookup("r", "禁令", Snapshot()).Kind);
+
+        // 模型改主意了：现在说不违规
+        verdicts["cheap"] = false;
+
+        await WaitUntil(() => supervisor.Lookup("r", "禁令", Snapshot()).Kind == ModelVerdictKind.Allowed);
+
+        Assert.True(handler.Asked.Count >= 2, "应该真的又问了一次");
     }
 
     [Fact]

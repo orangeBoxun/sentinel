@@ -133,6 +133,23 @@ public sealed class ModelSupervisor : IModelSupervisor
     /// </summary>
     private static readonly TimeSpan ContentVerdictLifetime = TimeSpan.FromMinutes(30);
 
+    /// <summary>
+    /// 缓存里"违规"的结论多久在后台重问一次。
+    ///
+    /// <para>
+    /// 模型对同一页的回答会变。一次误判（或者改禁令之前留下的那条）如果一直沿用，
+    /// 页面会被关到缓存过期为止 —— 用户看到的就是"模型明明说不违规，却还是被拦"。
+    /// 违规结论照用（安全方向），但每隔这么久在后台重问一次；新结论回来就覆盖它。
+    /// </para>
+    /// </summary>
+    private static readonly TimeSpan DefaultRevalidateAfter = TimeSpan.FromSeconds(60);
+
+    /// <summary>这个实例的重问间隔（测试里会设成 0，好验证"会重问"这件事本身）。</summary>
+    private readonly TimeSpan _revalidateAfter;
+
+    /// <summary>每个键上一次"后台重问"是什么时候（别每次 tick 都问）。</summary>
+    private readonly Dictionary<string, DateTimeOffset> _revalidateAt = new();
+
     /// <summary>按（规则 + 地址）记着最后一次判定，用来在上面的复用窗口里接着用。</summary>
     private readonly Dictionary<string, CacheSlot> _byAddress = new();
     private readonly Queue<string> _addressOrder = new();
@@ -152,12 +169,14 @@ public sealed class ModelSupervisor : IModelSupervisor
         Func<AppConfig> config,
         ModelClient? client = null,
         Connectivity? connectivity = null,
-        UsageStore? usage = null)
+        UsageStore? usage = null,
+        TimeSpan? revalidateAfter = null)
     {
         _config = config;
         _client = client ?? new ModelClient();
         _connectivity = connectivity ?? new Connectivity();
         _usage = usage;
+        _revalidateAfter = revalidateAfter ?? DefaultRevalidateAfter;
     }
 
     /// <summary>
@@ -213,12 +232,28 @@ public sealed class ModelSupervisor : IModelSupervisor
                 // 记下"被复用了一次"：缓存页上按最近使用排序，也是判断有没有在起作用。
                 _verdicts[key] = known with { LastUsedAt = now, Hits = known.Hits + 1 };
 
+                // 违规结论先照用（安全），但每隔 _revalidateAfter 在后台重问一次：
+                // 一次误判不该把这一页锁到缓存过期。
+                if (known.Verdict.IsBlocked && now - known.StoredAt >= _revalidateAfter)
+                    ScheduleRevalidate(signature, key, ruleId, instruction, snapshot, now);
+
                 return known.Verdict;
             }
 
             // 这份内容没判过，但**同一个地址**刚判过：正文在动而已，接着用上一次的结论。
             if (RecentForAddress(signature, ruleId, snapshot.Url, now) is { } recent)
+            {
+                if (recent.IsBlocked)
+                {
+                    var addressKey = AddressKey(signature, ruleId, snapshot.Url!);
+                    var storedAt = _byAddress.TryGetValue(addressKey, out var slot) ? slot.StoredAt : now;
+
+                    if (now - storedAt >= _revalidateAfter)
+                        ScheduleRevalidate(signature, key, ruleId, instruction, snapshot, now);
+                }
+
                 return recent;
+            }
 
             return ModelVerdict.Unknown;
         }
@@ -312,6 +347,7 @@ public sealed class ModelSupervisor : IModelSupervisor
             _verdicts.Clear();
             _byAddress.Clear();
             _lastAttempt.Clear();
+            _revalidateAt.Clear();
             _order.Clear();
             _addressOrder.Clear();
 
@@ -353,6 +389,27 @@ public sealed class ModelSupervisor : IModelSupervisor
 
             return new VerdictProvenance(ModelVerdict.Unknown, "还没判过（下一轮会问）", null);
         }
+    }
+
+    /// <summary>
+    /// 在后台拿**现在这一份内容**重问一次链。调用方已经持有 <c>_gate</c>。
+    /// 同一个键一分钟最多问一次；已经有一发在路上的也不再问。
+    /// </summary>
+    private void ScheduleRevalidate(
+        string signature, string key, string ruleId, string instruction,
+        ContentSnapshot snapshot, DateTimeOffset now)
+    {
+        // 模型已经停了（限流/欠费/连不上）就别再发 —— 那只会把失败又走一遍。
+        if (!_usable || _inFlight.Contains(key))
+            return;
+
+        if (_revalidateAt.TryGetValue(key, out var last) && now - last < _revalidateAfter)
+            return;
+
+        _revalidateAt[key] = now;
+        _inFlight.Add(key);
+
+        _ = Task.Run(() => JudgeAsync(signature, key, ruleId, instruction, snapshot));
     }
 
     /// <summary>同一个地址上、还没过期的那个判定。</summary>
@@ -952,6 +1009,7 @@ public sealed class ModelSupervisor : IModelSupervisor
                 var oldest = _order.Dequeue();
                 _verdicts.Remove(oldest);
                 _lastAttempt.Remove(oldest);
+                _revalidateAt.Remove(oldest);
             }
 
             // 按地址再记一份，供上面那条复用规则查。地址为空的（读不到网址的窗口）不记 ——
