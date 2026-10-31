@@ -26,6 +26,12 @@ public static class NotifyMessage
                        ? "（未知规则）"
                        : $"（规则 {context.Verdict.RuleId} 已不存在）");
 
+        // 模型判的就把它的理由写出来 —— 屏幕上第一反应的问题是"为什么拦"。
+        // 关键词规则的理由是 "matched rule 'x'"，那是给程序看的，不写。
+        var why = fired?.Match.Type == MatchKind.Model && !string.IsNullOrWhiteSpace(context.Verdict.Reason)
+            ? $"\n判定：{FirstLine(context.Verdict.Reason!)}"
+            : "";
+
         // A line the user wrote for themselves. Whatever we would have picked sounds like the
         // program nagging; their own sentence does not.
         var reminder = string.IsNullOrWhiteSpace(fired?.Reminder) ? "" : $"\n\n{fired!.Reminder!.Trim()}";
@@ -40,7 +46,7 @@ public static class NotifyMessage
         {
             return new Notification(
                 "Sentinel · 提醒",
-                $"{context.Target.DisplayName}\n规则：{rule}\n{what}\n{header}{reminder}",
+                $"{context.Target.DisplayName}\n规则：{rule}{why}\n{what}\n{header}{reminder}",
                 Acted: false);
         }
 
@@ -48,7 +54,7 @@ public static class NotifyMessage
         {
             return new Notification(
                 "Sentinel · 即将拦截",
-                $"{context.Target.DisplayName}\n规则：{rule}\n{what}\n{header}\n\n{context.Policy.GraceSeconds} 秒后执行：{actions}{reminder}",
+                $"{context.Target.DisplayName}\n规则：{rule}{why}\n{what}\n{header}\n\n{context.Policy.GraceSeconds} 秒后执行：{actions}{reminder}",
                 Acted: false);
         }
 
@@ -59,7 +65,7 @@ public static class NotifyMessage
 
         return new Notification(
             "Sentinel · 已拦截",
-            $"{context.Target.DisplayName}\n规则：{rule}\n{what}\n{header}\n\n{did}{reminder}",
+            $"{context.Target.DisplayName}\n规则：{rule}{why}\n{what}\n{header}\n\n{did}{reminder}",
             Acted: true);
     }
 

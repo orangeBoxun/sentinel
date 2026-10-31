@@ -55,6 +55,39 @@ public class NotifyMessageTests
     }
 
     [Fact]
+    public void 模型规则的通知里带上模型给的理由()
+    {
+        // 屏幕上第一反应是"为什么拦"。模型规则的理由是模型自己那句话，要写出来；
+        // 关键词规则的理由是 "matched rule 'x'"，那是给程序看的，不写。
+        var target = new Target
+        {
+            Id = "t",
+            DisplayName = "Edge",
+            Rules =
+            {
+                new Rule
+                {
+                    Id = "r1", Name = "模型监督",
+                    Match = new MatchSpec { Type = MatchKind.Model },
+                },
+            },
+        };
+
+        var context = new ActionContext(
+            new WindowRef(1, "msedge", "卤鸡胗-哔哩哔哩", "", 0x1),
+            target,
+            new ContentSnapshot("https://search.bilibili.com/all?keyword=x", "卤鸡胗-哔哩哔哩", null, DateTimeOffset.Now),
+            new Policy { Id = "p", Name = "p", Actions = { ActionType.Notify, ActionType.Minimize }, GraceSeconds = 3 },
+            Verdict.Block("r1", "搜索结果页内容消费入口", "p"),
+            DateTimeOffset.Now,
+            ActionStage.Notify);
+
+        var notification = NotifyMessage.Build(context);
+
+        Assert.Contains("判定：搜索结果页内容消费入口", notification.Body);
+    }
+
+    [Fact]
     public void Body_is_collapsed_to_a_single_short_line()
     {
         // The body field is page text, which can be thousands of characters across many lines.
