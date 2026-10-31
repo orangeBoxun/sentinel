@@ -4173,6 +4173,39 @@ public partial class MainWindow : Window
             $"网址: {snapshot.Url ?? "（无）"}\n" +
             $"正文: {(wantBody ? $"{bodyLength} 字符" : "（未读取，勾选上面的「读取正文」）")}";
 
+        // "能读到"不等于"会被管"：目标停用、规则没命中，都会让它什么也不做。
+        var owners = _state.Config.Targets
+            .Where(t => t.ProcessNames.Any(p =>
+                string.Equals(p.Trim(), window.ProcessName, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+
+        var notes = new List<string>();
+
+        foreach (var owner in owners)
+        {
+            if (!owner.Enabled)
+            {
+                notes.Add($"⚠ 目标「{owner.DisplayName}」是停用的 —— 它的规则一条都不会运行。"
+                          + "去「目标」页勾上「启用」。");
+                continue;
+            }
+
+            foreach (var rule in owner.Rules.Where(r => r.Enabled && r.Match.Type != MatchKind.Model))
+            {
+                var hit = MatchEvaluator.Matches(rule.Match, snapshot);
+                notes.Add($"{(hit ? "✓ 命中" : "· 未命中")} 规则「{rule.Name}」（{rule.Match.Type}）");
+            }
+
+            if (owner.Rules.Any(r => r.Enabled && r.Match.Type == MatchKind.Model))
+                notes.Add("· 这个目标还有模型规则 —— 用下面的「测一次模型监督」看它怎么判。");
+        }
+
+        if (owners.Count == 0)
+            notes.Add("⚠ 没有目标用这个进程名 —— 监控不会看这个窗口。去「目标」页把进程名加上。");
+
+        if (notes.Count > 0)
+            DiagDetailText.Text += "\n\n" + string.Join("\n", notes);
+
         DiagBodyBox.Text = snapshot.BodyText ?? "";
     }
 
@@ -4366,6 +4399,9 @@ public partial class MainWindow : Window
         var matches = windows.Where(w => TargetMatcher.Matches(target, w)).ToList();
 
         report.Add($"1. 目标「{target.DisplayName}」→ 进程名 [{string.Join(", ", target.ProcessNames)}]");
+
+        if (!target.Enabled)
+            steps.Add("这个目标在「目标」页是停用的 —— 规则一条都不会运行");
 
         if (matches.Count == 0)
         {

@@ -41,6 +41,28 @@ public class MatchEvaluatorTests
     }
 
     [Fact]
+    public void 停用的目标匹配不上任何窗口()
+    {
+        // 用户报过："规则明明配好了、读取测试也看到内容符合，为什么就是不拦。"
+        // 原因是目标在「目标」页被停用了 —— 停用的目标连窗口都匹配不上，规则根本不会跑。
+        var target = new Target
+        {
+            Id = "t",
+            DisplayName = "Harness",
+            ProcessNames = { "DeepSeek Harness" },
+            Enabled = false,
+        };
+
+        var window = new WindowRef(1, "DeepSeek Harness", "某页面", "", 0x1);
+
+        Assert.False(TargetMatcher.Matches(target, window));
+
+        target.Enabled = true;
+
+        Assert.True(TargetMatcher.Matches(target, window));
+    }
+
+    [Fact]
     public void Empty_fields_default_to_url_and_title()
     {
         var spec = new MatchSpec { Type = MatchKind.Keyword, Patterns = { "hello" } };
