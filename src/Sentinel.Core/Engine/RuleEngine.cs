@@ -84,7 +84,14 @@ public sealed class RuleEngine : IJudge
         var verdict = _models.Lookup(rule.Id, instruction, snapshot);
 
         if (verdict.IsBlocked)
-            return Verdict.Block(rule.Id, verdict.Reason ?? "模型判定违规", rule.PolicyId);
+        {
+            var why = verdict.Reason ?? "模型判定违规";
+
+            if (!string.IsNullOrWhiteSpace(verdict.Source))
+                why += $"（{verdict.Source}）";
+
+            return Verdict.Block(rule.Id, why, rule.PolicyId);
+        }
 
         if (verdict.Kind == ModelVerdictKind.Unknown)
             _models.Request(rule.Id, instruction, snapshot);

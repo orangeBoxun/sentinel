@@ -638,6 +638,42 @@ public class ModelTests
     // ------------------------------------------------------------------ 责任链
 
     /// <summary>按请求体里的模型名回不同的判定 —— 用来模拟"便宜的说放行、贵的说违规"。</summary>
+    /// <summary>第一次说违规、之后说不违规 —— 用来验"拦截前会再确认一次"。</summary>
+    private sealed class FirstThenAllowedHandler : HttpMessageHandler
+    {
+        public List<string> Asked { get; } = new();
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
+
+            var model = "";
+            try
+            {
+                model = System.Text.Json.JsonDocument.Parse(body).RootElement.GetProperty("model").GetString() ?? "";
+            }
+            catch
+            {
+                // 读不出来就当空模型名。
+            }
+
+            Asked.Add(model);
+
+            var violates = Asked.Count == 1;
+            var flag = violates ? "true" : "false";
+            var content = $"[{flag}, \"原因\", {flag}]";
+
+            var json = "{\"choices\":[{\"message\":{\"content\":"
+                       + System.Text.Json.JsonSerializer.Serialize(content) + "}}]}";
+
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(json),
+            };
+        }
+    }
+
     private sealed class PerModelHandler : HttpMessageHandler
     {
         private readonly Dictionary<string, bool> _violates;
@@ -727,7 +763,8 @@ public class ModelTests
         supervisor.Request("r", "禁令", Snapshot());
         await WaitUntil(() => supervisor.Lookup("r", "禁令", Snapshot()).Kind == ModelVerdictKind.Blocked);
 
-        Assert.Equal(new[] { "cheap" }, handler.Asked);   // 贵的那个一次都没被调用
+        // 说违规会再确认一次（两次都是 cheap），贵的那个一次都没被调用。
+        Assert.Equal(new[] { "cheap", "cheap" }, handler.Asked);
     }
 
     [Fact]
@@ -760,7 +797,7 @@ public class ModelTests
         supervisor.Request("r", "禁令", Snapshot());
         await WaitUntil(() => supervisor.Lookup("r", "禁令", Snapshot()).Kind == ModelVerdictKind.Blocked);
 
-        Assert.Equal(new[] { "cheap", "expensive" }, handler.Asked);
+        Assert.Equal(new[] { "cheap", "expensive", "expensive" }, handler.Asked);
     }
 
     [Fact]
@@ -813,7 +850,7 @@ public class ModelTests
         supervisor.Request("r", "禁令", Snapshot());
         await WaitUntil(() => supervisor.Lookup("r", "禁令", Snapshot()).Kind == ModelVerdictKind.Blocked);
 
-        Assert.Equal(new[] { "cheap", "expensive" }, handler.Asked);
+        Assert.Equal(new[] { "cheap", "expensive", "expensive" }, handler.Asked);
     }
 
     [Fact]
@@ -1180,7 +1217,7 @@ public class ModelTests
         supervisor.Request("r", "禁止刷短视频", first);
         await WaitForAnswer(supervisor);
 
-        Assert.Equal(1, handler.Attempts);
+        Assert.Equal(2, handler.Attempts);   // 判一次 + 说违规后确认一次
 
         // 同一个地址、正文变了 —— 页面自己在动，不等于结论变了。沿用上一次的，不再花钱。
         var churned = first with { BodyText = "内容第二版（又多了一条推荐）" };
@@ -1188,7 +1225,7 @@ public class ModelTests
 
         Assert.Equal(ModelVerdictKind.Blocked, reused.Kind);
         Assert.Equal("分心", reused.Reason);
-        Assert.Equal(1, handler.Attempts);
+        Assert.Equal(2, handler.Attempts);
 
         // 换了地址（点进另一个视频）算新问题，该重新判。
         var elsewhere = new ContentSnapshot("https://bilibili.com/video/BV1", "某个视频", "内容", DateTimeOffset.Now);
@@ -1227,6 +1264,22 @@ public class ModelTests
 
         // 同样的内容、同样的链，只改了禁令 —— 必须重新判。
         Assert.Equal(ModelVerdictKind.Unknown, supervisor.Lookup("r", "改过的禁令", page).Kind);
+    }
+
+    [Fact]
+    public async Task 说违规会再确认一次_改口了就不拦()
+    {
+        // 便宜模型的单次回答会抖：一次"违规/违规"，下一分钟"违规/不违规"。
+        // 不确认的话，抽风那一次就把页面关了，而人再去自检看到的又是另一面。
+        var config = ChainConfig(("cheap", true));
+        var handler = new FirstThenAllowedHandler();
+        var supervisor = ChainSupervisor(config, handler);
+
+        supervisor.Request("r", "禁令", Snapshot());
+        await WaitUntil(() => supervisor.Lookup("r", "禁令", Snapshot()).Kind != ModelVerdictKind.Unknown);
+
+        Assert.Equal(ModelVerdictKind.Allowed, supervisor.Lookup("r", "禁令", Snapshot()).Kind);
+        Assert.Equal(2, handler.Asked.Count);   // 第一次 + 确认那一次
     }
 
     [Fact]

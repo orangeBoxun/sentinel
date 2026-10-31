@@ -4536,6 +4536,8 @@ public partial class MainWindow : Window
         }
 
         report.Add($"   总用时 {watch.Elapsed.TotalSeconds:0.0} 秒");
+        report.Add("   注：监控在真正拦截之前，还会拿同一个模型**再问一次确认**（两次都判违规才拦）；"
+                   + "自检这里只问一遍 —— 所以两边偶尔会有出入。");
 
         var chainAnswer = asked
             .Select(a => a.Result)

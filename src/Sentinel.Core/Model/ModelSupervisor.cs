@@ -13,7 +13,7 @@ public enum ModelVerdictKind
     Blocked,
 }
 
-public sealed record ModelVerdict(ModelVerdictKind Kind, string? Reason)
+public sealed record ModelVerdict(ModelVerdictKind Kind, string? Reason, string? Source = null)
 {
     public static readonly ModelVerdict Unknown = new(ModelVerdictKind.Unknown, null);
     public static readonly ModelVerdict Allowed = new(ModelVerdictKind.Allowed, null);
@@ -699,8 +699,8 @@ public sealed class ModelSupervisor : IModelSupervisor
                     : "";
 
                 Store(signature, key, ruleId, snapshot.Url, snapshot.Title, source, answer.Violates
-                    ? new ModelVerdict(ModelVerdictKind.Blocked, answer.Reason)
-                    : ModelVerdict.Allowed);
+                    ? new ModelVerdict(ModelVerdictKind.Blocked, answer.Reason, source)
+                    : new ModelVerdict(ModelVerdictKind.Allowed, null, source));
 
                 // 存完再报"判过了"：外面（自检、测试）拿这个时刻当"判定已经可用"的凭据，
                 // 先报再存会有一个瞬间查不到。
@@ -955,6 +955,39 @@ public sealed class ModelSupervisor : IModelSupervisor
                 answered++;
                 answer = result;
                 answeredBy = provider;
+
+                // **说"违规"时再问它一次。**
+                //
+                // 便宜模型单次回答会抖：同一页前一次"违规/违规"（有把握）、下一次"违规/不违规"
+                // （拿不准）。不确认的话，抽风的那一次就把页面关了，而人再去自检看到的又是另一面。
+                // 两次都违规才算数；第二次改口或没答上来，就当它拿不准 —— 交给下一个模型。
+                if (result.Violates)
+                {
+                    ModelCallResult again;
+
+                    try
+                    {
+                        again = await _client
+                            .JudgeAsync(provider, instruction, snapshot, CancellationToken.None)
+                            .ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        again = new ModelCallResult(ModelCallOutcome.NoAnswer, Message: "确认那一次抛了异常");
+                    }
+
+                    _usage?.Record(provider.Id, provider.Model, again.PromptTokens, again.CompletionTokens,
+                        again.Outcome == ModelCallOutcome.Answered, again.CachedTokens);
+
+                    if (again.Outcome == ModelCallOutcome.Answered)
+                    {
+                        result = again;
+                        answer = again;
+
+                        if (!again.Violates)
+                            continue;   // 它自己都改口了 —— 往下问
+                    }
+                }
 
                 // **正常判断和"从严"判断一致 = 这个模型有把握，链停在这里**，后面的不再花钱。
                 // 两者打架说明它拿不准，才往下走；模型没给从严值（没照格式回）同样当"拿不准"——
