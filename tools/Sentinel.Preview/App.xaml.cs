@@ -121,6 +121,12 @@ public partial class App : Application
         }
 
         // 按一次诊断页的「测一次模型监督」，把那报告原样打出来。
+        if (e.Args.Length >= 2 && e.Args[0] == "--diag-layout")
+        {
+            Shutdown(DiagCheck.RenderLayout(e.Args[1]));
+            return;
+        }
+
         if (e.Args.Length >= 2 && e.Args[0] == "--diag-check")
         {
             Shutdown(RunCheck(() => DiagCheck.Run(e.Args[1])));

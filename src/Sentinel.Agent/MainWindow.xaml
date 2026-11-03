@@ -1243,9 +1243,9 @@
 
                         <WrapPanel Margin="0,0,0,16">
                             <ComboBox x:Name="DiagWindowPicker" Width="420" DisplayMemberPath="Display" />
-                            <Button Style="{StaticResource ToolIconButton}" Tag="{StaticResource IconRefresh}" Content="刷新" Margin="8,0,0,0" Click="RefreshDiagWindows_Click" />
-                            <CheckBox x:Name="DiagBodyCheck" Content="读取正文" VerticalAlignment="Center" Margin="16,0,0,0" />
-                            <Button Style="{StaticResource PrimaryIconButton}" Tag="{StaticResource IconPlay}" Content="测试读取" Margin="16,0,0,0" Click="RunDiagnose_Click" />
+                            <Button Style="{StaticResource ToolIconButton}" Tag="{StaticResource IconRefresh}" Content="刷新" Margin="10,0,0,0" Click="RefreshDiagWindows_Click" />
+                            <CheckBox x:Name="DiagBodyCheck" Content="读取正文" VerticalAlignment="Center" Margin="20,0,0,0" />
+                            <Button Style="{StaticResource PrimaryIconButton}" Tag="{StaticResource IconPlay}" Content="测试读取" Margin="20,0,0,0" Click="RunDiagnose_Click" />
                         </WrapPanel>
 
                         <Border Style="{StaticResource Card}">
@@ -1268,35 +1268,47 @@
                                 <TextBlock Style="{StaticResource Hint}" Margin="0,7,0,0"
                                            Text="拿现在真实读到的内容现场问一次模型，把每一步都摊开：窗口匹不匹配、读到了什么、规则对不对、模型怎么说、监控现在记的是什么。不写配置，也不影响正在跑的监控。" />
 
-                                <WrapPanel Margin="0,14,0,0">
-                                    <TextBlock Text="目标：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" />
-                                    <ComboBox x:Name="DiagModelTargetPicker" Width="240" Margin="8,0,12,0" DisplayMemberPath="DisplayName"
+                                <!-- 选：目标 → 窗口 → 问哪条链。三样选完，下面那两排才有意义。 -->
+                                <WrapPanel Margin="0,16,0,0">
+                                    <TextBlock Text="目标：" VerticalAlignment="Center" Margin="0,0,6,0"
+                                               Foreground="{StaticResource TextSecondary}" />
+                                    <ComboBox x:Name="DiagModelTargetPicker" Width="210" Margin="0,0,18,0" DisplayMemberPath="DisplayName"
                                               SelectionChanged="DiagModelTargetPicker_SelectionChanged" />
 
-                                    <TextBlock Text="窗口：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" />
-                                    <ComboBox x:Name="DiagModelWindowPicker" Width="320" Margin="8,0,12,0" DisplayMemberPath="Display" />
+                                    <TextBlock Text="窗口：" VerticalAlignment="Center" Margin="0,0,6,0"
+                                               Foreground="{StaticResource TextSecondary}" />
+                                    <ComboBox x:Name="DiagModelWindowPicker" Width="300" Margin="0,0,12,0" DisplayMemberPath="Display" />
 
-                                    <TextBlock Text="问：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" />
-                                    <ComboBox x:Name="DiagProviderPicker" Width="170" Margin="8,0,12,0" DisplayMemberPath="Display" />
+                                    <Button Style="{StaticResource ToolIconButton}" Tag="{StaticResource IconRefresh}"
+                                            Content="刷新窗口" Click="RefreshDiagWindows_Click" />
+                                </WrapPanel>
+
+                                <!-- 看：问哪条链，然后按上面选的问一次 / 拿两个模型互相挑错。 -->
+                                <WrapPanel Margin="0,14,0,0">
+                                    <TextBlock Text="问：" VerticalAlignment="Center" Margin="0,0,6,0"
+                                               Foreground="{StaticResource TextSecondary}" />
+                                    <ComboBox x:Name="DiagProviderPicker" Width="170" Margin="0,0,20,0" DisplayMemberPath="Display" />
 
                                     <Button x:Name="DiagModelButton" Style="{StaticResource PrimaryIconButton}" Tag="{StaticResource IconPlay}"
-                                            Content="测一次模型监督" Click="RunModelDiagnose_Click" />
-                                    <Button Style="{StaticResource ToolIconButton}" Tag="{StaticResource IconRefresh}" Content="刷新窗口"
-                                            Margin="8,0,0,0" Click="RefreshDiagWindows_Click" />
+                                            Content="测一次模型监督" Margin="0,0,10,0" Click="RunModelDiagnose_Click" />
                                     <Button Style="{StaticResource ToolIconButton}" Tag="{StaticResource IconCheck}"
-                                            Content="模型讨论…" Margin="8,0,0,0" Click="OpenDebate_Click" />
-                                    <Button Style="{StaticResource ToolIconButton}" Tag="{StaticResource IconTrash}"
-                                            Content="清掉旧判定" Margin="8,0,0,0" Click="ForgetModelVerdict_Click"
-                                            ToolTip="把这一页在监控里缓存着的判定扔掉，下一轮重新问一次" />
+                                            Content="模型讨论…" Click="OpenDebate_Click" />
+                                </WrapPanel>
 
-                                    <TextBlock Text="定论：" VerticalAlignment="Center" Margin="14,0,6,0"
+                                <!-- 纠：用可信模型盖掉缓存里那条 / 直接扔掉它。 -->
+                                <WrapPanel Margin="0,14,0,0">
+                                    <TextBlock Text="定论：" VerticalAlignment="Center" Margin="0,0,6,0"
                                                Foreground="{StaticResource TextSecondary}" />
-                                    <ComboBox x:Name="TrustedProviderPicker" Width="180" Margin="0,0,8,0"
+                                    <ComboBox x:Name="TrustedProviderPicker" Width="180" Margin="0,0,10,0"
                                               DisplayMemberPath="Display" />
                                     <Button x:Name="TrustedJudgeButton" Style="{StaticResource PrimaryIconButton}"
                                             Tag="{StaticResource IconCheck}" Content="让可信模型定论"
-                                            Click="TrustedJudge_Click"
+                                            Margin="0,0,20,0" Click="TrustedJudge_Click"
                                             ToolTip="用可信模型重判这一页；结果直接写进缓存，一小时内沿用" />
+
+                                    <Button Style="{StaticResource ToolIconButton}" Tag="{StaticResource IconTrash}"
+                                            Content="清掉旧判定" Click="ForgetModelVerdict_Click"
+                                            ToolTip="把这一页在监控里缓存着的判定扔掉，下一轮重新问一次" />
                                 </WrapPanel>
 
                             <TextBox x:Name="DiagModelBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"

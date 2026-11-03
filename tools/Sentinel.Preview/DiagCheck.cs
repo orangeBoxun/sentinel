@@ -222,6 +222,87 @@ internal static class DiagCheck
         return true;
     }
 
+    /// <summary>
+    /// 只画诊断页，不发任何请求 —— 用来检查那几排按钮的排版。
+    /// </summary>
+    public static int RenderLayout(string workDir)
+    {
+        Directory.CreateDirectory(workDir);
+
+        var configPath = Path.Combine(workDir, "config.json");
+
+        var config = new AppConfig();
+        config.Ui.DryRun = true;
+        config.Logging.LogDirectory = Path.Combine(workDir, "logs");
+
+        config.Models.Add(new ModelProvider
+        {
+            Id = "m1", Name = "智谱", Format = ApiFormat.OpenAi,
+            Endpoint = "https://relay.invalid/v1/chat/completions", Model = "glm-4-flash", ApiKey = "k",
+            Trusted = true,
+        });
+        config.Models.Add(new ModelProvider
+        {
+            Id = "m2", Name = "DeepSeek", Format = ApiFormat.Anthropic,
+            Endpoint = "https://relay.invalid/anthropic/v1/messages", Model = "deepseek-flash", ApiKey = "k",
+        });
+        config.ModelChain = new List<string> { "m1", "m2" };
+
+        config.Policies.Add(new Policy
+        {
+            Id = "p", Name = "提醒并最小化",
+            Actions = { ActionType.Notify, ActionType.Minimize },
+        });
+
+        config.Targets.Add(new Target
+        {
+            Id = "edge",
+            DisplayName = "Edge（自检用）",
+            ProcessNames = { "msedge" },
+            Reader = new ReaderOptions { ScanUrl = true, ScanTitle = true, ScanBody = true, IntervalMs = 2000 },
+            Rules =
+            {
+                new Rule
+                {
+                    Id = "r1", Name = "模型监督：游戏页", Enabled = true, PolicyId = "p",
+                    Match = new MatchSpec { Type = MatchKind.Model, Patterns = { "和游戏有关的页面" } },
+                },
+            },
+        });
+
+        ConfigStore.Save(config, configPath);
+
+        using var state = new AgentState(new[] { "--config", configPath });
+
+        var window = new MainWindow(state);
+        Offscreen(window, 1280, 900);
+        window.Show();
+        Pump();
+
+        window.SelectTab(8);
+        Pump();
+
+        var width = (int)Math.Max(1, window.ActualWidth);
+        var height = (int)Math.Max(1, window.ActualHeight);
+
+        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
+            width, height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        bitmap.Render(window);
+
+        var path = Path.Combine(workDir, "diag-layout.png");
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+
+        using (var stream = File.Create(path))
+            encoder.Save(stream);
+
+        Console.WriteLine($"诊断页截图：{path}");
+
+        window.Close();
+
+        return File.Exists(path) ? 0 : 1;
+    }
+
     private static void Offscreen(Window window, int width, int height)
     {
         window.WindowStartupLocation = WindowStartupLocation.Manual;
