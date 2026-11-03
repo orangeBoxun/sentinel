@@ -738,6 +738,14 @@
                                                             <TextBlock Text="未参与" FontSize="12"
                                                                        Foreground="{StaticResource TextTertiary}" />
                                                         </Border>
+
+                                                        <!-- 可信模型：诊断页可以请它"定论"，结果写进缓存并留一小时。
+                                                             加第二个 / 去掉 / 给它换模型都要令牌（第一个不需要）。 -->
+                                                        <CheckBox Content="可信模型" Margin="14,0,0,0"
+                                                                  VerticalAlignment="Center"
+                                                                  IsChecked="{Binding IsTrusted, Mode=OneWay}"
+                                                                  Click="TrustedModelRow_Click"
+                                                                  ToolTip="智力够、可以拿来最终定论的那个。诊断页可以请它重判一次，结果会盖掉普通模型的判定并保留一小时。" />
                                                     </StackPanel>
 
                                                     <TextBlock Text="{Binding Endpoint}" Style="{StaticResource Caption}"
@@ -1280,6 +1288,15 @@
                                     <Button Style="{StaticResource ToolIconButton}" Tag="{StaticResource IconTrash}"
                                             Content="清掉旧判定" Margin="8,0,0,0" Click="ForgetModelVerdict_Click"
                                             ToolTip="把这一页在监控里缓存着的判定扔掉，下一轮重新问一次" />
+
+                                    <TextBlock Text="定论：" VerticalAlignment="Center" Margin="14,0,6,0"
+                                               Foreground="{StaticResource TextSecondary}" />
+                                    <ComboBox x:Name="TrustedProviderPicker" Width="180" Margin="0,0,8,0"
+                                              DisplayMemberPath="Display" />
+                                    <Button x:Name="TrustedJudgeButton" Style="{StaticResource PrimaryIconButton}"
+                                            Tag="{StaticResource IconCheck}" Content="让可信模型定论"
+                                            Click="TrustedJudge_Click"
+                                            ToolTip="用可信模型重判这一页；结果直接写进缓存，一小时内沿用" />
                                 </WrapPanel>
 
                             <TextBox x:Name="DiagModelBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"

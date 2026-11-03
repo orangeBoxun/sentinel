@@ -2742,6 +2742,9 @@ public partial class MainWindow : Window
         if (entry.Expired)
             labels.Children.Add(CacheBadge("已过期"));
 
+        if (entry.Trusted)
+            labels.Children.Add(CacheBadge("可信模型定论"));
+
         if (entry.ByAddress)
             labels.Children.Add(CacheBadge("按地址（60 秒）"));
 
@@ -2823,6 +2826,10 @@ public partial class MainWindow : Window
         text.AppendLine($"判定时间：{entry.StoredAt:MM-dd HH:mm:ss}（{Ago(entry.StoredAt)}）");
         text.AppendLine($"最近使用：{entry.LastUsedAt:MM-dd HH:mm:ss}（{Ago(entry.LastUsedAt)}）");
         text.AppendLine($"复用次数：{entry.Hits}");
+        var minutes = entry.Lifetime > TimeSpan.Zero ? (int)entry.Lifetime.TotalMinutes : 30;
+
+        text.AppendLine($"有效期：{minutes} 分钟"
+                        + (entry.Trusted ? "（可信模型定论，不参与后台重问）" : ""));
         text.AppendLine();
         text.AppendLine("模型给的理由：");
         text.AppendLine(string.IsNullOrWhiteSpace(entry.Reason) ? "（没给理由）" : entry.Reason);
@@ -3646,6 +3653,28 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// 列表里那个「可信模型」勾选。加第二个、去掉标签都要令牌（服务端判定），
+    /// 被拒时配置会被读回来，行上的勾也会跟着回退 —— 所以这里不自己维护状态。
+    /// </summary>
+    private void TrustedModelRow_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not CheckBox box || box.DataContext is not ModelRow row)
+            return;
+
+        row.Provider.Trusted = box.IsChecked == true;
+
+        if (_state.SaveConfig())
+        {
+            RefreshModelList();
+            RefreshDiagTargets();
+            return;
+        }
+
+        // 被拒：RefreshAll 会把配置读回实际存着的那一份，勾自然回到原位。
+        RefreshAll();
+    }
+
     private void ApplyModel_Click(object sender, RoutedEventArgs e) => ApplyModelForm();
 
     private bool ApplyModelForm()
@@ -4257,6 +4286,21 @@ public partial class MainWindow : Window
         DiagProviderPicker.ItemsSource = options;
         DiagProviderPicker.SelectedItem = options.FirstOrDefault(o => o.Value == chosen) ?? options[0];
 
+        // 「让可信模型定论」用哪个：只列勾了「可信模型」的。
+        var previousTrusted = (TrustedProviderPicker.SelectedItem as Choice<string>)?.Value;
+
+        var trusted = _state.Config.Models
+            .Where(m => m.Trusted)
+            .Select(m => new Choice<string>(m.Id, m.Name))
+            .ToList();
+
+        TrustedProviderPicker.ItemsSource = trusted;
+        TrustedProviderPicker.SelectedItem =
+            trusted.FirstOrDefault(o => o.Value == previousTrusted) ?? trusted.FirstOrDefault();
+
+        TrustedJudgeButton.IsEnabled = trusted.Count > 0;
+        TrustedProviderPicker.IsEnabled = trusted.Count > 0;
+
         RefreshDiagModelWindowChoices();
     }
 
@@ -4292,6 +4336,100 @@ public partial class MainWindow : Window
             keep
             ?? matches.FirstOrDefault(m => m.Value.IsExposed && !m.Value.IsMinimized)
             ?? matches.FirstOrDefault();
+    }
+
+    /// <summary>
+    /// 「让可信模型定论」：拿可信模型按同一套判定路径重判这一页，结果**直接写进缓存**，
+    /// 并按可信的寿命（一小时）保留 —— 普通模型的误杀就被盖掉了。
+    /// </summary>
+    private async void TrustedJudge_Click(object sender, RoutedEventArgs e)
+    {
+        if (DiagModelTargetPicker.SelectedItem is not Target target
+            || DiagModelWindowPicker.SelectedItem is not Choice<WindowRef> choice)
+        {
+            DiagModelBox.Text = "先选目标和窗口。";
+            return;
+        }
+
+        if (TrustedProviderPicker.SelectedItem is not Choice<string> picked)
+        {
+            DiagModelBox.Text = "还没有可信模型 —— 在「所有供应商」页给一个模型勾上「可信模型」。";
+            return;
+        }
+
+        var provider = _state.Config.Models.FirstOrDefault(m => m.Id == picked.Value);
+
+        if (provider is null)
+        {
+            DiagModelBox.Text = "这个可信模型已经不在配置里了，刷新一下这一页。";
+            return;
+        }
+
+        var rule = target.Rules
+            .Where(r => r.Enabled && r.Match.Type == MatchKind.Model)
+            .OrderByDescending(r => r.Priority)
+            .FirstOrDefault();
+
+        if (rule is null)
+        {
+            DiagModelBox.Text = "这个目标上没有启用中的「模型监督」规则，没有可以定论的判定。";
+            return;
+        }
+
+        if (_state.Monitor.ModelSupervisor is not { } supervisor)
+        {
+            DiagModelBox.Text = "监控没在跑 —— 定论没有地方可写。";
+            return;
+        }
+
+        TrustedJudgeButton.IsEnabled = false;
+        DiagModelBox.Text = $"正在请「{provider.Name}」定论…";
+
+        try
+        {
+            ContentSnapshot? snapshot;
+
+            using (var reader = new UiaContentReader())
+                snapshot = reader.Read(choice.Value, target.Reader);
+
+            if (snapshot is null)
+            {
+                DiagModelBox.Text = "读不到这个窗口的内容 —— 先确认「测试读取」那边能读到。";
+                return;
+            }
+
+            var instruction = string.Join("\n", rule.Match.Patterns);
+
+            var result = await new Sentinel.Core.Model.ModelClient()
+                .JudgeAsync(provider, instruction, snapshot, CancellationToken.None);
+
+            if (result.Outcome != ModelCallOutcome.Answered)
+            {
+                DiagModelBox.Text = $"「{provider.Name}」没给出判定：{result.Message ?? result.Outcome.ToString()}";
+                return;
+            }
+
+            supervisor.Override(rule.Id, instruction, snapshot, result,
+                $"{provider.Name} / {provider.Model}");
+
+            DiagModelBox.Text =
+                $"可信模型「{provider.Name}」判「{(result.Violates ? "违规" : "不违规")}」，已写进缓存，"
+                + $"{(int)Sentinel.Core.Model.ModelSupervisor.TrustedVerdictLifetime.TotalMinutes} 分钟内沿用。"
+                + "\n"
+                + $"理由：{result.Reason ?? "（没给）"}\n"
+                + (result.Violates ? "这一页现在会被拦。" : "这一页现在会放行 —— 普通模型的误杀被盖掉了。");
+
+            if (ModelCacheView.Visibility == Visibility.Visible)
+                RefreshCacheView();
+        }
+        catch (Exception ex)
+        {
+            DiagModelBox.Text = $"定论出错了：{ex.GetType().Name}：{ex.Message}";
+        }
+        finally
+        {
+            TrustedJudgeButton.IsEnabled = true;
+        }
     }
 
     private void ForgetModelVerdict_Click(object sender, RoutedEventArgs e)

@@ -26,6 +26,9 @@ public sealed class ModelRow
 
     public bool IsActive { get; }
 
+    /// <summary>「可信模型」：可以在诊断页请它定论。勾选状态由 Provider 决定，改它要走保存路径。</summary>
+    public bool IsTrusted => Provider.Trusted;
+
     public string Name { get; }
 
     public string Endpoint { get; }

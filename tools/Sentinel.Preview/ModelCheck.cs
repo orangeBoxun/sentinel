@@ -287,9 +287,11 @@ internal static class ModelCheck
         window.RenderCacheForCheck(new List<Sentinel.Core.Model.ModelCacheEntry>
         {
             new("k1", false, "r", "https://example.com/a", "以太网是什么 - 哔哩哔哩", "智谱 / GLM-4-Flash", true,
-                "和游戏有关的页面", now.AddMinutes(-3), now, 4, false),
+                "和游戏有关的页面", now.AddMinutes(-3), now, 4, false,
+                Trusted: true, Lifetime: TimeSpan.FromHours(1)),
             new("k2", true, "r", "https://example.com/b", "asyncio 官方文档", "DeepSeek / deepseek-flash", false,
-                "技术文档", now.AddMinutes(-40), now.AddMinutes(-10), 2, true),
+                "技术文档", now.AddMinutes(-40), now.AddMinutes(-10), 2, true,
+                Lifetime: TimeSpan.FromMinutes(30)),
         });
 
         Pump();

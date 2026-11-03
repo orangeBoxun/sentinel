@@ -1307,6 +1307,34 @@ public class ModelTests
     }
 
     [Fact]
+    public async Task 可信模型定论写进缓存_一小时有效而且不会被后台重问()
+    {
+        var config = ChainConfig(("cheap", true));
+        var handler = new PerModelHandler(new() { ["cheap"] = true });
+        var supervisor = ChainSupervisor(config, handler, revalidateAfter: TimeSpan.Zero);
+
+        var page = Snapshot();
+
+        supervisor.Override("r", "禁令", page,
+            new ModelCallResult(ModelCallOutcome.Answered, Violates: true, Reason: "手判", StrictViolates: true),
+            "trusted / model-x");
+
+        var entry = supervisor.CacheSnapshot().Single(e => !e.ByAddress);
+
+        Assert.True(entry.Trusted);
+        Assert.Equal(TimeSpan.FromHours(1), entry.Lifetime);
+        Assert.Equal("trusted / model-x", entry.Source);
+        Assert.Equal("手判", entry.Reason);
+
+        // 就算把重问间隔设成 0，可信条目也不会被后台重问冲掉。
+        Assert.Equal(ModelVerdictKind.Blocked, supervisor.Lookup("r", "禁令", page).Kind);
+
+        await Task.Delay(100);
+
+        Assert.Empty(handler.Asked);
+    }
+
+    [Fact]
     public async Task 缓存快照带上来源和理由_清空之后就没有了()
     {
         var config = ChainConfig(("cheap", true));

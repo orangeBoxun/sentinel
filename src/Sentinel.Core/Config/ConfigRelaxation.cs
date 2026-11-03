@@ -86,6 +86,28 @@ public static class ConfigRelaxation
         var before = SupervisingModels(previous);
         var after = SupervisingModels(current);
 
+        // ---- 可信模型
+        //
+        // 它可以覆盖判定（把"违规"改成"放行"），所以：
+        // - 加一个（除了第一个）、去掉标签、给可信模型换 Model，都是放宽；
+        // - **第一个不需要令牌** —— 那时一个可信模型都还没有，要求令牌等于把这个功能锁死，
+        //   而开启它的前提正是"现在还不需要解锁"。
+        var beforeTrusted = TrustedModels(previous);
+        var afterTrusted = TrustedModels(current);
+
+        if (beforeTrusted.Count == 0 && afterTrusted.Count > 0)
+            return ChangeDirection.Tightening;
+
+        if (afterTrusted.Count != beforeTrusted.Count)
+            return ChangeDirection.Relaxing;
+
+        foreach (var (id, model) in beforeTrusted)
+        {
+            if (!afterTrusted.TryGetValue(id, out var now) || now != model)
+                return ChangeDirection.Relaxing;
+        }
+
+
         // 取消"稳定提供服务" = 放弃"每页必判"的保证 = 放宽；勾上 = 收紧。
         var beforeStable = StableCount(previous, before);
         var afterStable = StableCount(current, after);
@@ -111,6 +133,13 @@ public static class ConfigRelaxation
         // 数量没变、换的是人选：和"换服务商不算"同一个道理。
         return ChangeDirection.Neutral;
     }
+
+    /// <summary>现在有哪些"可信模型"（Id → 它用的 Model 名）。换 Model 等于换了一个脑子，要令牌。</summary>
+    private static Dictionary<string, string> TrustedModels(AppConfig config) =>
+        config.Models
+            .GroupBy(m => m.Id)
+            .Where(g => g.First().Trusted)
+            .ToDictionary(g => g.Key, g => g.First().Model ?? "", StringComparer.Ordinal);
 
     /// <summary>
     /// 链上标了"稳定提供服务"的个数。取消勾选 = 放弃"每页必判"的保证 = 放宽。
@@ -202,6 +231,9 @@ public static class ConfigRelaxation
 
         if (Widens(c => c.ModelChain = current.ModelChain))
             whys.Add("判断链上少了一个模型 —— 它本来会拦下的东西，现在没人拦了");
+
+        if (!TrustedModels(previous).OrderBy(kv => kv.Key).SequenceEqual(TrustedModels(current).OrderBy(kv => kv.Key)))
+            whys.Add("「可信模型」有变动 —— 它可以覆盖判定，所以加第二个、去掉标签、给它换模型都要令牌");
 
         // ---- 目标
         var beforeTargets = ById(previous.Targets, t => t.Id);

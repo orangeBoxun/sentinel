@@ -80,6 +80,56 @@ public class ConfigRelaxationTests
     private static Policy FirstPolicy(AppConfig c) => c.Policies[0];
 
     [Fact]
+    public void 可信模型_第一个不需要令牌_之后的都要()
+    {
+        AppConfig WithModels()
+        {
+            var config = Baseline();
+
+            config.Models.Add(new ModelProvider
+            {
+                Id = "a", Name = "a", Model = "m-a", Endpoint = "https://x", ApiKey = "k",
+            });
+
+            config.Models.Add(new ModelProvider
+            {
+                Id = "b", Name = "b", Model = "m-b", Endpoint = "https://x", ApiKey = "k",
+            });
+
+            config.ModelChain = new List<string> { "a" };
+            return config;
+        }
+
+        ChangeDirection Direction2(Action<AppConfig> prepare, Action<AppConfig> edit)
+        {
+            var before = WithModels();
+            prepare(before);
+
+            var after = WithModels();
+            prepare(after);
+            edit(after);
+
+            return ConfigRelaxation.Classify(before, after);
+        }
+
+        // 第一个：不需要令牌 —— 否则这个功能一开始就用不了。
+        Assert.NotEqual(ChangeDirection.Relaxing,
+            Direction2(_ => { }, c => c.Models[0].Trusted = true));
+
+        // 第二个：放宽（它可以覆盖判定），要令牌。
+        Assert.Equal(ChangeDirection.Relaxing,
+            Direction2(c => c.Models[0].Trusted = true, c => c.Models[1].Trusted = true));
+
+        // 去掉标签：也丢了那条安全网，要令牌。
+        Assert.Equal(ChangeDirection.Relaxing,
+            Direction2(c => c.Models[0].Trusted = true, c => c.Models[0].Trusted = false));
+
+        // 给可信模型换一个 Model：等于换了个脑子，要令牌。
+        Assert.Equal(ChangeDirection.Relaxing,
+            Direction2(c => c.Models[0].Trusted = true, c => c.Models[0].Model = "m-c"));
+    }
+
+    [Fact]
     public void No_change_is_neutral()
     {
         Assert.Equal(ChangeDirection.Neutral, Direction(_ => { }));
