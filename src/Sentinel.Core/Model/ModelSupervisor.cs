@@ -161,6 +161,23 @@ public sealed class ModelSupervisor : IModelSupervisor
     private readonly Dictionary<string, DateTimeOffset> _revalidateAt = new();
 
     /// <summary>按（规则 + 地址）记着最后一次判定，用来在上面的复用窗口里接着用。</summary>
+    /// <summary>
+    /// 可信模型定论的"页面身份"记录：域名 + 路径 + 标题（去掉查询参数）。
+    ///
+    /// <para>
+    /// 为什么不能只靠网址：必应每次搜索结果页带的参数都不一样（FORM/PC/qs…），知乎搜索页
+    /// 也会换；而正文又在动 —— 指纹和"同一个网址"这两条会同时失效，于是一两分钟后
+    /// 可信定论就不作数了。域名+路径+标题能把"同一页"认出来，查询参数怎么变都不影响。
+    /// </para>
+    /// </summary>
+    private readonly Dictionary<string, TrustedHold> _holds = new(StringComparer.Ordinal);
+
+    private sealed record TrustedHold(
+        ModelVerdict Verdict,
+        string Source,
+        DateTimeOffset At,
+        TimeSpan Lifetime);
+
     private readonly Dictionary<string, CacheSlot> _byAddress = new();
     private readonly Queue<string> _addressOrder = new();
 
@@ -235,6 +252,10 @@ public sealed class ModelSupervisor : IModelSupervisor
 
         lock (_gate)
         {
+            // 可信模型定论过这一"页"（域名+路径+标题）—— 查询参数、正文怎么变都归它管。
+            if (LiveHold(ruleId, instruction, snapshot, now) is { } hold)
+                return hold.Verdict;
+
             // 一模一样的这份内容判过 —— 直接用，这种情况最常见（页面没变）。
 
             if (_verdicts.TryGetValue(key, out var known) && now - known.StoredAt <= known.Lifetime)
@@ -336,6 +357,11 @@ public sealed class ModelSupervisor : IModelSupervisor
             _verdicts[key] = new CacheSlot(verdict, ruleId, snapshot.Url, snapshot.Title, source,
                 now, now, 0, TrustedVerdictLifetime, true);
 
+            var hold = HoldKey(ruleId, instruction, snapshot);
+
+            if (hold is not null)
+                _holds[hold] = new TrustedHold(verdict, source, now, TrustedVerdictLifetime);
+
             _revalidateAt.Remove(key);
             _version++;
 
@@ -392,10 +418,19 @@ public sealed class ModelSupervisor : IModelSupervisor
     {
         lock (_gate)
         {
+            // 删掉的如果是一条"可信定论"，按身份记的那份也要一起清 ——
+            // 否则"清掉这一条"之后，它还替这一页兜着。
+            var wasTrusted = byAddress
+                ? _byAddress.TryGetValue(key, out var slot) && slot.Trusted
+                : _verdicts.TryGetValue(key, out slot) && slot.Trusted;
+
             if (byAddress)
                 _byAddress.Remove(key);
             else
                 _verdicts.Remove(key);
+
+            if (wasTrusted)
+                _holds.Clear();
 
             _version++;
         }
@@ -408,6 +443,7 @@ public sealed class ModelSupervisor : IModelSupervisor
         {
             _verdicts.Clear();
             _byAddress.Clear();
+            _holds.Clear();
             _lastAttempt.Clear();
             _revalidateAt.Clear();
             _order.Clear();
@@ -426,6 +462,12 @@ public sealed class ModelSupervisor : IModelSupervisor
 
         lock (_gate)
         {
+            if (LiveHold(ruleId, instruction, snapshot, now) is { } hold)
+            {
+                return new VerdictProvenance(
+                    hold.Verdict, "可信模型按「页面身份」（域名+路径+标题）定论过，查询参数和正文变了也归它管",
+                    now - hold.At);
+            }
 
             if (_verdicts.TryGetValue(key, out var known))
             {
@@ -703,6 +745,10 @@ public sealed class ModelSupervisor : IModelSupervisor
 
         lock (_gate)
         {
+            // 有可信定论在管这一页（域名+路径+标题）—— 不用再问链。
+            if (LiveHold(ruleId, instruction, snapshot, now) is not null)
+                return;
+
             if (_verdicts.ContainsKey(key) || _inFlight.Contains(key))
                 return;
 
@@ -906,6 +952,41 @@ public sealed class ModelSupervisor : IModelSupervisor
 
     private static string RuleSignature(string instruction) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(instruction)), 0, 6);
+
+    /// <summary>
+    /// 这一页的"身份"：域名 + 路径 + 标题。查询参数一律丢掉 —— 必应/知乎的搜索页每刷新一次
+    /// 参数都不一样，把它算进身份等于每次都是新页面。
+    /// 什么都没读到时返回 null（不能把"空页面"都当成同一页）。
+    /// </summary>
+    private static string? HoldKey(string ruleId, string instruction, ContentSnapshot snapshot)
+    {
+        var host = "";
+        var path = "";
+
+        if (Uri.TryCreate(snapshot.Url, UriKind.Absolute, out var uri))
+        {
+            host = uri.Host.ToLowerInvariant();
+            path = uri.AbsolutePath;
+        }
+
+        var title = string.Join(' ', (snapshot.Title ?? "").Split(
+            (char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Trim();
+
+        if (host.Length == 0 && path.Length == 0 && title.Length == 0)
+            return null;
+
+        return ruleId + "" + RuleSignature(instruction) + "" + host + path + "" + title;
+    }
+
+    private TrustedHold? LiveHold(string ruleId, string instruction, ContentSnapshot snapshot, DateTimeOffset now)
+    {
+        var key = HoldKey(ruleId, instruction, snapshot);
+
+        if (key is null || !_holds.TryGetValue(key, out var hold))
+            return null;
+
+        return now - hold.At <= hold.Lifetime ? hold : null;
+    }
 
     /// <summary>
     /// 诊断用：**按判断链逐个真问一次**，和监控走同一条路（含"任一说违规就停"）。

@@ -1349,6 +1349,40 @@ public class ModelTests
     }
 
     [Fact]
+    public async Task 可信定论按页面身份生效_搜索参数怎么变都算同一页()
+    {
+        // 必应/知乎的搜索结果页每刷新一次参数都不一样，正文也在动。
+        // 只按"内容指纹"或"同一个网址"记，一两分钟就对不上了 —— 所以按域名+路径+标题认页。
+        var config = ChainConfig(("cheap", true));
+        var handler = new PerModelHandler(new() { ["cheap"] = true });
+        var supervisor = ChainSupervisor(config, handler);
+
+        var first = new ContentSnapshot(
+            "https://cn.bing.com/search?q=%E5%8D%A4%E9%B8%A1%E8%83%97&FORM=ABC",
+            "卤鸡胗 - 搜索", "结果一", DateTimeOffset.Now);
+
+        supervisor.Override("r", "禁令", first,
+            new ModelCallResult(ModelCallOutcome.Answered, Violates: false, Reason: "做菜", StrictViolates: false),
+            "trusted / model-x");
+
+        // 参数换了、正文也换了：仍然算同一页
+        var again = new ContentSnapshot(
+            "https://cn.bing.com/search?q=%E5%8D%A4%E9%B8%A1%E8%83%97&FORM=XYZ&PC=U316",
+            "卤鸡胗 - 搜索", "结果二", DateTimeOffset.Now);
+
+        Assert.Equal(ModelVerdictKind.Allowed, supervisor.Lookup("r", "禁令", again).Kind);
+
+        await Task.Delay(100);
+
+        Assert.Empty(handler.Asked);
+
+        // 换了个搜索词（标题变了）—— 不是同一页，回到"还没判过"
+        var other = new ContentSnapshot("https://cn.bing.com/search?q=game", "游戏 - 搜索", "结果", DateTimeOffset.Now);
+
+        Assert.Equal(ModelVerdictKind.Unknown, supervisor.Lookup("r", "禁令", other).Kind);
+    }
+
+    [Fact]
     public async Task 缓存快照带上来源和理由_清空之后就没有了()
     {
         var config = ChainConfig(("cheap", true));
