@@ -1332,6 +1332,20 @@ public class ModelTests
         await Task.Delay(100);
 
         Assert.Empty(handler.Asked);
+
+        // 正文变了（视频站、直播间的正文一直在动）—— 按地址的那份也要接住。
+        // 以前这里写死 60 秒，所以"可信定论"只生效一两分钟就被普通链重判回违规。
+        var churned = page with { BodyText = "内容变了" };
+
+        Assert.Equal(ModelVerdictKind.Blocked, supervisor.Lookup("r", "禁令", churned).Kind);
+
+        var address = supervisor.CacheSnapshot().Single(e => e.ByAddress);
+        Assert.True(address.Trusted);
+        Assert.Equal(TimeSpan.FromHours(1), address.Lifetime);
+
+        await Task.Delay(100);
+
+        Assert.Empty(handler.Asked);
     }
 
     [Fact]

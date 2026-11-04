@@ -347,9 +347,10 @@ public sealed class ModelSupervisor : IModelSupervisor
             if (!_byAddress.ContainsKey(addressKey))
                 _addressOrder.Enqueue(addressKey);
 
-            // 按地址的那份仍然只活 60 秒：它只用来接住"正文在动"的同一页。
+            // 按地址的那份也活一小时 —— 正文一直在变的页面（视频站、直播间）靠它接住；
+            // 只给 60 秒的话，指纹一变、地址也过期，一分钟后就又落回普通判定手里了。
             _byAddress[addressKey] = new CacheSlot(verdict, ruleId, snapshot.Url, snapshot.Title, source,
-                now, now, 0, VerdictLifetime, true);
+                now, now, 0, TrustedVerdictLifetime, true);
         }
 
         return verdict;
@@ -440,7 +441,7 @@ public sealed class ModelSupervisor : IModelSupervisor
 
             if (!string.IsNullOrEmpty(url)
                 && _byAddress.TryGetValue(AddressKey(signature, ruleId, url), out var recent)
-                && now - recent.StoredAt <= VerdictLifetime)
+                && now - recent.StoredAt <= recent.Lifetime)
             {
                 return new VerdictProvenance(
                     recent.Verdict,
@@ -484,7 +485,9 @@ public sealed class ModelSupervisor : IModelSupervisor
         if (!_byAddress.TryGetValue(addressKey, out var recent))
             return null;
 
-        if (now - recent.StoredAt > VerdictLifetime)
+        // 用这条自己的寿命：普通判定 60 秒，可信模型定论的 1 小时。
+        // 以前写死 60 秒 —— 可信定论只活了一分钟，正文一变就被普通链重判回违规。
+        if (now - recent.StoredAt > recent.Lifetime)
             return null;
 
         _byAddress[addressKey] = recent with { LastUsedAt = now, Hits = recent.Hits + 1 };
@@ -1087,6 +1090,21 @@ public sealed class ModelSupervisor : IModelSupervisor
 
         lock (_gate)
         {
+            // 可信模型定论过、而且还没过期的那条，普通判定不许盖掉 ——
+            // 在它还有效的这一小时里，"谁说了算"是可信模型，不是链上第一个便宜模型。
+            if (_verdicts.TryGetValue(key, out var existing)
+                && existing.Trusted && now - existing.StoredAt <= existing.Lifetime)
+            {
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(url)
+                && _byAddress.TryGetValue(AddressKey(signature, ruleId, url), out var trustedAddress)
+                && trustedAddress.Trusted && now - trustedAddress.StoredAt <= trustedAddress.Lifetime)
+            {
+                return;
+            }
+
             if (!_verdicts.ContainsKey(key))
                 _order.Enqueue(key);
 
