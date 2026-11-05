@@ -76,6 +76,7 @@ public static class NotifyMessage
         ActionType.Close => "关闭窗口",
         ActionType.Kill => "杀掉进程",
         ActionType.Log => "记录日志",
+        ActionType.Run => "运行程序",
         _ => action.ToString(),
     };
 

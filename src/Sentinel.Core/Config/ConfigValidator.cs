@@ -41,6 +41,9 @@ public static class ConfigValidator
             if (policy.Actions.Count == 0)
                 issues.Add(Warning($"Policies[{policy.Id}]", "no actions — hits will be logged but nothing will happen"));
 
+            if (policy.Actions.Contains(ActionType.Run) && string.IsNullOrWhiteSpace(policy.RunProgram))
+                issues.Add(Error($"Policies[{policy.Id}]", "动作里有「运行程序」，但没填程序路径"));
+
             if (policy.RepeatSeconds is > 0 and < 30)
                 issues.Add(Warning($"Policies[{policy.Id}]", $"repeat interval is {policy.RepeatSeconds}s — that will notify this often for as long as the page stays in front"));
 

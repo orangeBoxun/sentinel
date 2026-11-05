@@ -64,6 +64,17 @@ public enum ActionType
     Close,
     Kill,
     Log,
+
+    /// <summary>
+    /// 运行一条命令（程序或脚本，<see cref="Policy.RunProgram"/>）。
+    ///
+    /// <para>
+    /// 用来"叫另一个工具来帮忙"：比如检测到某个管家类软件开窗时，跑一下另一套锁机工具的启动脚本。
+    /// 直接 CreateProcess，不经过 cmd 解释器 —— 要跑 .bat/.ps1 就自己写成
+    /// <c>cmd.exe /c xxx.bat</c>。
+    /// </para>
+    /// </summary>
+    Run,
 }
 
 public enum ProtectionMode

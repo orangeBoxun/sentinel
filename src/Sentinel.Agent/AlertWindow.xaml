@@ -18,7 +18,8 @@
                     Margin="0,48,0,0" HorizontalAlignment="Center" Click="Dismiss_Click" />
 
             <TextBlock x:Name="CountdownText" FontSize="16" Foreground="#FF7A7A7A"
-                       Margin="0,20,0,0" HorizontalAlignment="Center" />
+                       Margin="0,20,0,0" HorizontalAlignment="Center" MaxWidth="820"
+                       TextWrapping="Wrap" TextAlignment="Center" LineHeight="24" />
         </StackPanel>
     </Grid>
 </Window>

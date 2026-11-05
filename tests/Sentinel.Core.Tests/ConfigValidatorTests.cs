@@ -34,6 +34,19 @@ public class ConfigValidatorTests
         issues.Any(i => i.Severity == IssueSeverity.Warning && i.ToString().Contains(fragment, StringComparison.Ordinal));
 
     [Fact]
+    public void 运行程序没填路径是一个错误()
+    {
+        var config = Valid();
+        config.Policies[0].Actions.Add(ActionType.Run);
+
+        Assert.True(HasError(ConfigValidator.Validate(config), "没填程序路径"));
+
+        config.Policies[0].RunProgram = @"C:\Tools\start.bat";
+
+        Assert.False(HasError(ConfigValidator.Validate(config), "没填程序路径"));
+    }
+
+    [Fact]
     public void Valid_config_has_no_issues()
     {
         Assert.Empty(ConfigValidator.Validate(Valid()));

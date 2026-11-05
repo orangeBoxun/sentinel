@@ -130,6 +130,17 @@ public class ConfigRelaxationTests
     }
 
     [Fact]
+    public void 运行程序也算拦截动作_加了是收紧_去掉是放宽()
+    {
+        Assert.Equal(ChangeDirection.Tightening,
+            Direction(c => FirstPolicy(c).Actions.Add(ActionType.Run)));
+
+        Assert.Equal(ChangeDirection.Relaxing,
+            Direction(c => FirstPolicy(c).Actions.Add(ActionType.Run),
+                      c => FirstPolicy(c).Actions.Remove(ActionType.Run)));
+    }
+
+    [Fact]
     public void No_change_is_neutral()
     {
         Assert.Equal(ChangeDirection.Neutral, Direction(_ => { }));

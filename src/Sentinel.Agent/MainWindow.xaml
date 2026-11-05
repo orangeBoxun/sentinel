@@ -482,8 +482,22 @@
                                         <CheckBox x:Name="ActionMinimizeCheck" Content="最小化窗口" Margin="0,0,0,9" Checked="Action_Changed" Unchecked="Action_Changed" />
                                         <CheckBox x:Name="ActionCloseCheck" Margin="0,0,0,9" Checked="Action_Changed" Unchecked="Action_Changed"><TextBlock Text="关闭窗口（Electron 应用关窗后进程还在，重开很快）" TextWrapping="Wrap" /></CheckBox>
                                         <CheckBox x:Name="ActionKillCheck" Content="杀掉进程（唯一真正拦得住的）" Margin="0,0,0,9" Checked="Action_Changed" Unchecked="Action_Changed" />
+                                        <CheckBox x:Name="ActionRunCheck" Content="运行指定程序或脚本（叫另一个工具来帮忙）" Margin="0,0,0,9" Checked="Action_Changed" Unchecked="Action_Changed" />
                                         <CheckBox x:Name="ActionLogCheck" Content="只记录到日志" Checked="Action_Changed" Unchecked="Action_Changed" />
                                     </StackPanel>
+
+                                    <Border x:Name="RunPanel" Visibility="Collapsed" Margin="0,12,0,0" Background="{StaticResource Fill}" BorderBrush="{StaticResource Hairline}" BorderThickness="1" CornerRadius="10" Padding="16">
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource FieldLabel}" Text="程序或脚本（完整路径，可用 %环境变量%）" />
+                                            <TextBox x:Name="RunProgramBox" Margin="0,6,0,0" />
+
+                                            <TextBlock Style="{StaticResource FieldLabel}" Margin="0,12,0,0" Text="参数（可空）" />
+                                            <TextBox x:Name="RunArgsBox" Margin="0,6,0,0" />
+
+                                            <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,0" TextWrapping="Wrap"
+                                                       Text="直接启动这个程序，不经过命令行解释器。要跑 .bat / .ps1 就写成 cmd.exe /c … 或 powershell -File …。每次执行拦截时跑一次，受下面的「冷却」限制。" />
+                                        </StackPanel>
+                                    </Border>
                                 </StackPanel>
                             </Border></Grid>
 
@@ -492,7 +506,8 @@
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource H2}" Text="提醒方式" />
                                     <ComboBox x:Name="AlertStyleBox" Width="260" HorizontalAlignment="Left" Margin="0,14,0,0" DisplayMemberPath="Display" />
-                                    <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,0" Text="托盘气泡：不打扰，但容易忽略。全屏提醒：盖住整个屏幕直到你点「知道了」，用来强行打断注意力。" />
+                                    <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,0" TextWrapping="Wrap"
+                                           Text="托盘气泡：不打扰，但容易忽略。全屏提醒：盖住整个屏幕；拦截动作执行完之前「知道了」是灰的（连续提醒满 1 分钟还没执行，才允许手动关掉），用来强行占住注意力。" />
                                 </StackPanel>
                             </Border></Grid>
 

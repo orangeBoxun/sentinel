@@ -19,28 +19,47 @@ internal static class AlertCheck
 {
     public static int Run()
     {
-        var window = new AlertWindow();
+        var ok = true;
 
-        // 弹一下，量完立刻关。整个过程不到一秒。
-        window.Show("Sentinel · 全屏提醒自检", "这条提醒只是为了确认全屏窗口真的盖住了屏幕，马上就会关掉。");
+        // 1) 宽限期那一条：拦截动作还没执行之前，「知道了」必须是灰的。
+        var locked = new AlertWindow();
+        locked.Show("Sentinel · 全屏提醒自检", "这是宽限期里那一条：拦截动作没执行之前，这个按钮应该是灰的。", enforced: false);
         Pump();
+
+        var button = (System.Windows.Controls.Button)locked.FindName("DismissButton")!;
+
+        Console.WriteLine($"窗口可见    : {locked.IsVisible}");
+        Console.WriteLine($"窗口状态    : {locked.WindowState}");
+        Console.WriteLine($"实际尺寸    : {locked.ActualWidth:0} x {locked.ActualHeight:0}");
 
         var work = SystemParameters.WorkArea;
-
-        Console.WriteLine($"窗口可见    : {window.IsVisible}");
-        Console.WriteLine($"窗口状态    : {window.WindowState}");
-        Console.WriteLine($"实际尺寸    : {window.ActualWidth:0} x {window.ActualHeight:0}");
         Console.WriteLine($"屏幕工作区  : {work.Width:0} x {work.Height:0}");
-        Console.WriteLine($"整屏        : {SystemParameters.PrimaryScreenWidth:0} x {SystemParameters.PrimaryScreenHeight:0}");
-        Console.WriteLine($"置顶        : {window.Topmost}");
+        Console.WriteLine($"置顶        : {locked.Topmost}");
 
-        var covers = window.ActualWidth >= work.Width - 1 && window.ActualHeight >= work.Height - 1;
+        var covers = locked.ActualWidth >= work.Width - 1 && locked.ActualHeight >= work.Height - 1;
         Console.WriteLine($"盖住工作区  : {covers}");
+        Console.WriteLine($"未执行时按钮可点: {button.IsEnabled}（应当是 False）");
 
-        window.Close();
+        ok &= covers;
+        ok &= !button.IsEnabled;
+
+        locked.Close();
         Pump();
 
-        return covers ? 0 : 1;
+        // 2) "已执行"那一条：按钮解锁、几秒后自己关。
+        var enforcedWindow = new AlertWindow();
+        enforcedWindow.Show("Sentinel · 已拦截", "这是执行完之后那一条：按钮应当可以点。", enforced: true);
+        Pump();
+
+        var enforcedButton = (System.Windows.Controls.Button)enforcedWindow.FindName("DismissButton")!;
+
+        Console.WriteLine($"执行后按钮可点  : {enforcedButton.IsEnabled}（应当是 True）");
+        ok &= enforcedButton.IsEnabled;
+
+        enforcedWindow.Close();
+        Pump();
+
+        return ok ? 0 : 1;
     }
 
     private static void Pump()

@@ -122,6 +122,12 @@ public sealed class Policy
     /// <summary>Only meaningful when the policy's actions include Notify.</summary>
     public AlertStyle AlertStyle { get; set; } = AlertStyle.Balloon;
 
+    /// <summary>「运行程序」那个动作要跑的东西：完整路径（可用环境变量）。</summary>
+    public string RunProgram { get; set; } = "";
+
+    /// <summary>上面那条程序的参数。原样传给 CreateProcess，不经过 cmd 解析。</summary>
+    public string RunArguments { get; set; } = "";
+
     public override string ToString() => Name;
 }
 

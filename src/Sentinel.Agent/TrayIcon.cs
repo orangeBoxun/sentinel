@@ -90,7 +90,7 @@ public sealed class TrayIcon : IDisposable
             if (_alert is null || _alert.IsGone)
                 _alert = new AlertWindow();
 
-            _alert.Show(title, message);
+            _alert.Show(title, message, enforced: acted);
         });
     }
 

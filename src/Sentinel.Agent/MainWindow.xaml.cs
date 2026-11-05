@@ -402,7 +402,8 @@ public partial class MainWindow : Window
     private string PolicySignature() => string.Join('\u001f',
         PolicyNameBox.Text,
         ActionNotifyCheck.IsChecked, ActionMinimizeCheck.IsChecked, ActionCloseCheck.IsChecked,
-        ActionKillCheck.IsChecked, ActionLogCheck.IsChecked,
+        ActionKillCheck.IsChecked, ActionRunCheck.IsChecked, ActionLogCheck.IsChecked,
+        RunProgramBox.Text, RunArgsBox.Text,
         GraceBox.Text, CooldownBox.Text, DebounceBox.Text, RepeatBox.Text,
         (AlertStyleBox.SelectedItem as Choice<AlertStyle>)?.Value);
 
@@ -1851,7 +1852,10 @@ public partial class MainWindow : Window
         ActionMinimizeCheck.IsChecked = _selectedPolicy.Actions.Contains(ActionType.Minimize);
         ActionCloseCheck.IsChecked = _selectedPolicy.Actions.Contains(ActionType.Close);
         ActionKillCheck.IsChecked = _selectedPolicy.Actions.Contains(ActionType.Kill);
+        ActionRunCheck.IsChecked = _selectedPolicy.Actions.Contains(ActionType.Run);
         ActionLogCheck.IsChecked = _selectedPolicy.Actions.Contains(ActionType.Log);
+        RunProgramBox.Text = _selectedPolicy.RunProgram;
+        RunArgsBox.Text = _selectedPolicy.RunArguments;
         GraceBox.Text = _selectedPolicy.GraceSeconds.ToString();
         CooldownBox.Text = _selectedPolicy.CooldownSeconds.ToString();
         DebounceBox.Text = _selectedPolicy.DebounceCount.ToString();
@@ -1874,10 +1878,13 @@ public partial class MainWindow : Window
     {
         var actions = ReadActions();
         var reminderOnly = PolicyKind.IsReminderOnly(new Policy { Actions = actions });
-        var touchesWindow = actions.Any(a => a is ActionType.Minimize or ActionType.Close or ActionType.Kill);
+        // 运行程序也算"要等一会儿再动手"的那一类：宽限期对它有同样的意义。
+        var touchesWindow = actions.Any(a =>
+            a is ActionType.Minimize or ActionType.Close or ActionType.Kill or ActionType.Run);
 
         RepeatPanel.Visibility = reminderOnly ? Visibility.Visible : Visibility.Collapsed;
         GracePanel.Visibility = touchesWindow ? Visibility.Visible : Visibility.Collapsed;
+        RunPanel.Visibility = actions.Contains(ActionType.Run) ? Visibility.Visible : Visibility.Collapsed;
         AlertStylePanel.Visibility = actions.Contains(ActionType.Notify) ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -1888,6 +1895,7 @@ public partial class MainWindow : Window
         if (ActionMinimizeCheck.IsChecked == true) actions.Add(ActionType.Minimize);
         if (ActionCloseCheck.IsChecked == true) actions.Add(ActionType.Close);
         if (ActionKillCheck.IsChecked == true) actions.Add(ActionType.Kill);
+        if (ActionRunCheck.IsChecked == true) actions.Add(ActionType.Run);
         if (ActionLogCheck.IsChecked == true) actions.Add(ActionType.Log);
         return actions;
     }
@@ -1969,6 +1977,9 @@ public partial class MainWindow : Window
 
         var actions = ReadActions();
         _selectedPolicy.Actions = actions;
+
+        _selectedPolicy.RunProgram = RunProgramBox.Text.Trim();
+        _selectedPolicy.RunArguments = RunArgsBox.Text.Trim();
 
         _selectedPolicy.GraceSeconds = ParseInt(GraceBox.Text, 0, 0, 86_400);
         _selectedPolicy.CooldownSeconds = ParseInt(CooldownBox.Text, 0, 0, 86_400);

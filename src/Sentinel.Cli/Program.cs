@@ -538,6 +538,7 @@ static int RunMonitor(string configPath, string[] args)
         [ActionType.Minimize] = new MinimizeWindowAction(),
         [ActionType.Close] = new CloseWindowAction(),
         [ActionType.Kill] = new KillProcessAction(),
+        [ActionType.Run] = new RunProgramAction(),
     };
 
     var loop = new MonitorLoop(enumerator, reader, controller, actions, audit, config);

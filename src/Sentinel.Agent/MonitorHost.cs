@@ -203,6 +203,7 @@ public sealed class MonitorHost : IDisposable
                 [ActionType.Minimize] = new MinimizeWindowAction(),
                 [ActionType.Close] = new CloseWindowAction(),
                 [ActionType.Kill] = new ServiceKillAction(_state.Service),
+                [ActionType.Run] = new RunProgramAction(),
             };
 
             // 模型判定的调度。界面按它的 BlockingIssue 决定要不要弹那条每 5 分钟一次的提醒,
