@@ -47,6 +47,17 @@ public class ConfigValidatorTests
     }
 
     [Fact]
+    public void 运行程序的路径找不到时给一条警告()
+    {
+        var config = Valid();
+        config.Policies[0].Actions.Add(ActionType.Run);
+        config.Policies[0].RunProgram = "\"C:\\not-here\\x.exe\"";
+
+        Assert.True(HasWarning(ConfigValidator.Validate(config), "找不到"));
+        Assert.False(HasError(ConfigValidator.Validate(config), "找不到"));
+    }
+
+    [Fact]
     public void Valid_config_has_no_issues()
     {
         Assert.Empty(ConfigValidator.Validate(Valid()));

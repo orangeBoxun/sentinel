@@ -42,7 +42,17 @@ public static class ConfigValidator
                 issues.Add(Warning($"Policies[{policy.Id}]", "no actions — hits will be logged but nothing will happen"));
 
             if (policy.Actions.Contains(ActionType.Run) && string.IsNullOrWhiteSpace(policy.RunProgram))
+            {
                 issues.Add(Error($"Policies[{policy.Id}]", "动作里有「运行程序」，但没填程序路径"));
+            }
+            else if (policy.Actions.Contains(ActionType.Run))
+            {
+                var program = System.Environment.ExpandEnvironmentVariables(
+                    policy.RunProgram.Trim().Trim('"'));
+
+                if (!System.IO.File.Exists(program))
+                    issues.Add(Warning($"Policies[{policy.Id}]", $"「运行程序」的路径现在找不到：{program}"));
+            }
 
             if (policy.RepeatSeconds is > 0 and < 30)
                 issues.Add(Warning($"Policies[{policy.Id}]", $"repeat interval is {policy.RepeatSeconds}s — that will notify this often for as long as the page stays in front"));

@@ -33,7 +33,9 @@ public sealed class RunProgramAction : IAction
 
     public void Execute(ActionContext context)
     {
-        var program = Environment.ExpandEnvironmentVariables(context.Policy.RunProgram.Trim());
+        // 从快捷方式/属性框里复制出来的路径常常带着一对引号 —— 这里要去掉，
+        // 否则 File.Exists 会对着带引号的字符串说"找不到"。
+        var program = Environment.ExpandEnvironmentVariables(context.Policy.RunProgram.Trim().Trim('"'));
 
         if (!File.Exists(program))
             throw new FileNotFoundException($"找不到程序：{program}");
