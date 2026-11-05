@@ -386,6 +386,9 @@
                                             </StackPanel>
                                         </WrapPanel>
 
+                                        <TextBlock Style="{StaticResource Hint}" Margin="0,12,0,0" TextWrapping="Wrap"
+                                                   Text="规则按优先级从高到低挨个看，第一条给出结论的规则说了算：拦截规则命中就拦、白名单命中就放行，后面的不再看。模型规则特殊 —— 只有它判「违规」时才定论；判「不违规」（或者还没判出来）时会继续看下一条。想给某页开例外，就加一条优先级更高的白名单规则。" />
+
                                         <TextBlock Style="{StaticResource FieldLabel}" Margin="0,0,0,8" Text="提醒语（可选）—— 命中时显示给你自己" />
                                         <TextBox x:Name="RuleReminderBox" Height="60" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" />
                                         <TextBlock Style="{StaticResource Hint}" Margin="0,8,0,0" Text="冷静时写给冲动时的自己。程序替你写的听起来像唠叨，你自己写的那句不是。" />
