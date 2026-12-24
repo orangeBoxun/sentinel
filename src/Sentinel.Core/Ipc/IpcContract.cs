@@ -27,6 +27,14 @@ public static class Ipc
     public const string Ping = "ping";
     public const string GetConfig = "get-config";
     public const string SaveConfig = "save-config";
+
+    /// <summary>
+    /// Saves exactly one new trusted URL/domain exception chosen by the trusted model. The Service
+    /// validates that no other config field changed; unlike ordinary relaxing edits, this path does not
+    /// ask for an unlock token.
+    /// </summary>
+    public const string SaveTrustedAllowlist = "save-trusted-allowlist";
+
     public const string RequestKill = "request-kill";
 
     /// <summary>

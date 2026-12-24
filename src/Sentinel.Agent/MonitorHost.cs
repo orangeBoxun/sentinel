@@ -212,7 +212,7 @@ public sealed class MonitorHost : IDisposable
                 () => _state.Config, usage: Usage);
 
             MonitorLoop? loop = null;
-            loop = new MonitorLoop(enumerator, reader, controller, actions, audit, _state.Config, _state.ConfigPath, ModelSupervisor);
+            loop = new MonitorLoop(enumerator, reader, controller, actions, audit, _state.Config, _state.ConfigPath, ModelSupervisor, _state.Config.TrustedAllowlist);
 
             LastTickAt = DateTimeOffset.UtcNow;
 

@@ -74,6 +74,62 @@ public class MatchEvaluatorTests
 public class RuleEngineTests
 {
     [Fact]
+    public void Trusted_exact_url_allows_before_any_model_or_rule()
+    {
+        var target = new Target
+        {
+            Id = "t1",
+            Rules =
+            {
+                new Rule { Id = "block", Priority = 100, Match = new MatchSpec { Type = MatchKind.Keyword, Fields = { MatchField.Url }, Patterns = { "example.com" } }, PolicyId = "p1" },
+            },
+        };
+
+        var trusted = new TrustedAllowEntry
+        {
+            Id = "a1", TargetId = "t1", Scope = TrustedAllowScope.ExactUrl,
+            Pattern = "https://example.com/page", Title = "Example",
+        };
+
+        var engine = new RuleEngine(Array.Empty<Schedule>(), trustedAllowlist: new[] { trusted });
+        var verdict = engine.Evaluate(target,
+            new ContentSnapshot("https://example.com/page", "Example", null, DateTimeOffset.UtcNow),
+            DateTimeOffset.UtcNow);
+
+        Assert.False(verdict.IsBlocked);
+        Assert.Equal("可信 URL/域名放行表", verdict.Provenance);
+    }
+
+    [Fact]
+    public void Trusted_domain_uses_host_boundary_and_target_scope()
+    {
+        var target = new Target { Id = "t1" };
+        var trusted = new TrustedAllowEntry
+        {
+            Id = "a1", TargetId = "t1", Scope = TrustedAllowScope.Domain,
+            Pattern = "example.com", IncludeSubdomains = true,
+        };
+        var engine = new RuleEngine(Array.Empty<Schedule>(), trustedAllowlist: new[] { trusted });
+
+        Assert.False(engine.Evaluate(target,
+            new ContentSnapshot("https://docs.example.com/a", null, null, DateTimeOffset.UtcNow),
+            DateTimeOffset.UtcNow).IsBlocked);
+
+        var otherTarget = new Target { Id = "t2" };
+        Assert.False(engine.Evaluate(otherTarget,
+            new ContentSnapshot("https://docs.example.com/a", null, null, DateTimeOffset.UtcNow),
+            DateTimeOffset.UtcNow).IsBlocked);
+
+        // If no blocking rule is present, this is still allow; the important assertion is provenance.
+        Assert.Null(engine.Evaluate(otherTarget,
+            new ContentSnapshot("https://docs.example.com/a", null, null, DateTimeOffset.UtcNow),
+            DateTimeOffset.UtcNow).Provenance);
+
+        Assert.False(TrustedAllowlistMatcher.Matches(trusted,
+            new ContentSnapshot("https://notexample.com/a", null, null, DateTimeOffset.UtcNow), "t1"));
+    }
+
+    [Fact]
     public void Highest_priority_block_wins()
     {
         var target = new Target

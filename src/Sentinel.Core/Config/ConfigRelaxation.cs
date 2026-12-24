@@ -64,6 +64,7 @@ public static class ConfigRelaxation
         fold.Note(ComparePolicies(previous, current));
         fold.Note(CompareSchedules(previous, current));
         fold.Note(CompareModelSupervision(previous, current));
+        fold.Note(CompareTrustedAllowlist(previous, current));
 
         return fold.Value;
     }
@@ -132,6 +133,36 @@ public static class ConfigRelaxation
 
         // 数量没变、换的是人选：和"换服务商不算"同一个道理。
         return ChangeDirection.Neutral;
+    }
+
+    /// <summary>持久可信 URL/域名放行表：任何新增或扩大覆盖面都需要令牌。</summary>
+    private static ChangeDirection CompareTrustedAllowlist(AppConfig previous, AppConfig current)
+    {
+        var before = previous.TrustedAllowlist.ToDictionary(e => e.Id, StringComparer.Ordinal);
+        var after = current.TrustedAllowlist.ToDictionary(e => e.Id, StringComparer.Ordinal);
+        var fold = new Fold();
+
+        foreach (var id in after.Keys.Except(before.Keys))
+            fold.Note(ChangeDirection.Relaxing);
+
+        foreach (var id in before.Keys.Except(after.Keys))
+            fold.Note(ChangeDirection.Tightening);
+
+        foreach (var id in before.Keys.Intersect(after.Keys))
+        {
+            var b = before[id];
+            var a = after[id];
+
+            if (b.TargetId != a.TargetId
+                || b.Scope != a.Scope
+                || !string.Equals(b.Pattern, a.Pattern, StringComparison.OrdinalIgnoreCase)
+                || b.IncludeSubdomains != a.IncludeSubdomains)
+            {
+                fold.Note(ChangeDirection.Relaxing);
+            }
+        }
+
+        return fold.Value;
     }
 
     /// <summary>现在有哪些"可信模型"（Id → 它用的 Model 名）。换 Model 等于换了一个脑子，要令牌。</summary>

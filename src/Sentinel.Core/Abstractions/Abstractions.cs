@@ -30,8 +30,9 @@ public sealed record Verdict
     public string? RuleId { get; init; }
     public string? Reason { get; init; }
     public string? PolicyId { get; init; }
+    public string? Provenance { get; init; }
 
-    public static Verdict Allow() => new() { IsBlocked = false };
+    public static Verdict Allow(string? provenance = null) => new() { IsBlocked = false, Provenance = provenance };
 
     public static Verdict Block(string ruleId, string reason, string policyId) => new()
     {

@@ -17,11 +17,16 @@ public sealed class RuleEngine : IJudge
     /// 可空的：没有模型监督的时候这个引擎还是干原来那些事。
     /// </summary>
     private readonly IModelSupervisor? _models;
+    private readonly IReadOnlyList<TrustedAllowEntry> _trustedAllowlist;
 
-    public RuleEngine(IEnumerable<Schedule> schedules, IModelSupervisor? models = null)
+    public RuleEngine(IEnumerable<Schedule> schedules, IModelSupervisor? models = null,
+        IEnumerable<TrustedAllowEntry>? trustedAllowlist = null)
     {
         _schedules = schedules.ToDictionary(s => s.Id);
         _models = models;
+        _trustedAllowlist = trustedAllowlist is null
+            ? Array.Empty<TrustedAllowEntry>()
+            : trustedAllowlist.ToList();
     }
 
     public string Name => "rule-engine";
@@ -30,6 +35,9 @@ public sealed class RuleEngine : IJudge
 
     public Verdict Evaluate(Target target, ContentSnapshot snapshot, DateTimeOffset now)
     {
+        if (_trustedAllowlist.Any(entry => TrustedAllowlistMatcher.Matches(entry, snapshot, target.Id)))
+            return Verdict.Allow("可信 URL/域名放行表");
+
         foreach (var rule in target.Rules.Where(r => r.Enabled).OrderByDescending(r => r.Priority))
         {
             if (rule.ScheduleId is not null

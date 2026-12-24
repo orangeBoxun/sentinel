@@ -57,6 +57,24 @@ public class ConfigValidatorTests
         Assert.False(HasError(ConfigValidator.Validate(config), "找不到"));
     }
 
+    [Theory]
+    [InlineData(".*")]
+    [InlineData(".+")]
+    [InlineData("^.*$")]
+    public void 关键词误填正则通配符时提示切换匹配类型(string pattern)
+    {
+        var config = Valid();
+        var match = config.Targets[0].Rules[0].Match;
+        match.Patterns = new List<string> { pattern };
+
+        var issues = ConfigValidator.Validate(config);
+        Assert.True(HasWarning(issues, "按字面匹配"));
+        Assert.DoesNotContain(issues, i => i.Severity == IssueSeverity.Error);
+
+        match.Type = MatchKind.Regex;
+        Assert.Empty(ConfigValidator.Validate(config));
+    }
+
     [Fact]
     public void Valid_config_has_no_issues()
     {

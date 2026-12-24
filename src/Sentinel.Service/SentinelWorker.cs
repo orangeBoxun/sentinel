@@ -380,6 +380,18 @@ public sealed class SentinelWorker : BackgroundService
 
                 return IpcResponse.Failure(error ?? "save rejected", unlockRequest);
 
+            case Ipc.SaveTrustedAllowlist:
+                if (request.Payload is null)
+                    return IpcResponse.Failure("empty config");
+
+                if (_config.TrySaveTrustedAllowlist(request.Payload, out var trustedAllowError))
+                {
+                    _log.LogInformation("可信模型决定的永久放行已保存");
+                    return IpcResponse.Success(_config.Snapshot());
+                }
+
+                return IpcResponse.Failure(trustedAllowError ?? "trusted allowlist save rejected");
+
             case Ipc.RequestKill:
                 return Kill(request.Payload);
 

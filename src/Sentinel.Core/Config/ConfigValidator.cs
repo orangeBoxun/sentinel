@@ -30,6 +30,24 @@ public static class ConfigValidator
 
         var policyIds = new HashSet<string>(StringComparer.Ordinal);
         var scheduleIds = new HashSet<string>(StringComparer.Ordinal);
+        var trustedAllowIds = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var entry in config.TrustedAllowlist)
+        {
+            var where = $"TrustedAllowlist[{entry.Id}]";
+
+            if (string.IsNullOrWhiteSpace(entry.Id) || !trustedAllowIds.Add(entry.Id))
+                issues.Add(Error("TrustedAllowlist", "trusted allow entry Id is missing or duplicated"));
+
+            if (string.IsNullOrWhiteSpace(entry.Pattern))
+                issues.Add(Error(where, "trusted allow entry has no normalized pattern"));
+            else if (entry.Scope == TrustedAllowScope.ExactUrl
+                     && !Sentinel.Core.Engine.TrustedAllowlistMatcher.TryNormalizeUrl(entry.Pattern, out _))
+                issues.Add(Error(where, "trusted exact URL is invalid"));
+            else if (entry.Scope == TrustedAllowScope.Domain
+                     && !Sentinel.Core.Engine.TrustedAllowlistMatcher.TryNormalizeDomain(entry.Pattern, out _))
+                issues.Add(Error(where, "trusted domain is invalid"));
+        }
 
         foreach (var policy in config.Policies)
         {
@@ -250,6 +268,8 @@ public static class ConfigValidator
                 {
                     if (rule.Match.Type == MatchKind.Regex && !IsValidRegex(pattern))
                         issues.Add(Error(ruleWhere, $"pattern is not a valid regex: {pattern}"));
+                    else if (rule.Match.Type == MatchKind.Keyword && IsRegexWildcardPattern(pattern))
+                        issues.Add(Warning(ruleWhere, $"关键词「{pattern}」按字面匹配，不会匹配任意窗口。若想匹配任意标题，请改用「正则表达式」。"));
                 }
 
                 var fields = rule.Match.Fields.Count > 0
@@ -273,6 +293,10 @@ public static class ConfigValidator
     private static ConfigIssue Error(string where, string message) => new(IssueSeverity.Error, where, message);
 
     private static ConfigIssue Warning(string where, string message) => new(IssueSeverity.Warning, where, message);
+
+    /// <summary>常被误填成关键词的正则全匹配写法。只提醒，不改变关键词的字面匹配语义。</summary>
+    public static bool IsRegexWildcardPattern(string? pattern) =>
+        pattern?.Trim() is ".*" or ".+" or "^.*$" or "^.+$";
 
     private static bool IsValidRegex(string pattern)
     {

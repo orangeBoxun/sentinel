@@ -277,6 +277,49 @@ public sealed class ConfigAuthority
     }
 
     /// <summary>
+    /// Accepts the trusted model's autonomous allowlist decision without an unlock token. This is not a
+    /// general save: the candidate must differ from the live config only by one new allowlist entry.
+    /// </summary>
+    public bool TrySaveTrustedAllowlist(string json, out string? error)
+    {
+        error = null;
+
+        var incoming = Ipc.Deserialize<AppConfig>(json);
+        if (incoming is null)
+        {
+            error = "配置内容无法解析";
+            return false;
+        }
+
+        AppConfig previous;
+        lock (_gate)
+            previous = _config;
+
+        if (!TrustedAllowlistSaveGuard.TryValidate(previous, incoming, out error))
+            return false;
+
+        try
+        {
+            ConfigStore.Save(incoming, Path);
+        }
+        catch (Exception ex)
+        {
+            error = $"无法写入 {Path}：{ex.Message}";
+            return false;
+        }
+
+        UnlockSeal.Write(Path, incoming);
+
+        lock (_gate)
+        {
+            _config = incoming;
+            _version++;
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// Spends one pause on a rule.
     ///
     /// <para>

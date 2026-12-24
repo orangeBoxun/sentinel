@@ -204,6 +204,9 @@ public sealed class AppConfig
     /// </summary>
     public List<string> ModelChain { get; set; } = new();
 
+    /// <summary>长期可信的 URL/域名放行例外。命中时跳过普通模型判断。</summary>
+    public List<TrustedAllowEntry> TrustedAllowlist { get; set; } = new();
+
     public ProtectionConfig Protection { get; set; } = new();
     public LoggingConfig Logging { get; set; } = new();
     public UiConfig Ui { get; set; } = new();

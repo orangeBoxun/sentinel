@@ -218,6 +218,50 @@ public class MonitorLoopTests
         Assert.Equal(ActionStage.Enforce, Assert.Single(outcomes).Stage);
     }
 
+    [Theory]
+    [InlineData(MatchKind.Keyword, false)]
+    [InlineData(MatchKind.Regex, true)]
+    public void 高优先级的全窗口运行程序规则只在正则模式下命中(MatchKind kind, bool shouldRun)
+    {
+        var config = ConfigWith(".*", new[] { ActionType.Run }, grace: 3);
+        var target = config.Targets[0];
+        var runRule = target.Rules[0];
+        runRule.Priority = 200;
+        runRule.Match.Type = kind;
+        runRule.Match.Fields = new List<MatchField> { MatchField.Title };
+        config.Policies.Add(new Policy
+        {
+            Id = "fallback", Actions = { ActionType.Close }, GraceSeconds = 3, DebounceCount = 1,
+        });
+        target.Rules.Add(new Rule
+        {
+            Id = "fallback-rule", Priority = 101, PolicyId = "fallback",
+            Match = new MatchSpec { Type = MatchKind.Regex, Fields = { MatchField.Title }, Patterns = { ".*" } },
+        });
+
+        var t0 = DateTimeOffset.Now;
+        var run = new RecordingAction();
+        var close = new RecordingAction();
+        var loop = new MonitorLoop(new FakeEnumerator(Browser),
+            new FakeReader(new ContentSnapshot(null, "Example application", null, t0)),
+            new ActionController(), new Dictionary<ActionType, IAction>
+            {
+                [ActionType.Run] = run,
+                [ActionType.Close] = close,
+            }, new NullAuditLog(), config);
+
+        Assert.Equal(ActionStage.Notify, Assert.Single(loop.Tick(t0)).Stage);
+        Assert.Empty(run.Calls);
+        Assert.Empty(close.Calls);
+
+        var outcome = Assert.Single(loop.Tick(t0.AddSeconds(3)));
+        Assert.Equal(ActionStage.Enforce, outcome.Stage);
+        Assert.Equal(shouldRun ? runRule.Id : "fallback-rule", outcome.Verdict.RuleId);
+        Assert.Equal(shouldRun ? "Run" : "Close", outcome.Detail);
+        Assert.Equal(shouldRun ? 1 : 0, run.Calls.Count);
+        Assert.Equal(shouldRun ? 0 : 1, close.Calls.Count);
+    }
+
     [Fact]
     public void Allowed_url_does_nothing()
     {

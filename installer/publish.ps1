@@ -101,7 +101,7 @@ $manifest = foreach ($file in $files) {
 $manifestPath = Join-Path $OutDir 'publish-manifest.json'
 @{
     BuiltAt  = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
-    Machine  = $env:COMPUTERNAME
+    Machine  = 'local build' # 发布包不携带构建电脑的名称。
     Files    = $manifest
 } | ConvertTo-Json -Depth 5 | Set-Content -Path $manifestPath -Encoding UTF8
 

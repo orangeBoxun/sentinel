@@ -141,6 +141,68 @@ public class ConfigRelaxationTests
     }
 
     [Fact]
+    public void Trusted_allowlist_addition_requires_unlock_but_removal_does_not()
+    {
+        var entry = new TrustedAllowEntry
+        {
+            Id = "allow-1", TargetId = "t", Scope = TrustedAllowScope.Domain,
+            Pattern = "example.com", IncludeSubdomains = true,
+        };
+
+        Assert.Equal(ChangeDirection.Relaxing,
+            Direction(c => c.TrustedAllowlist.Add(entry)));
+
+        Assert.Equal(ChangeDirection.Tightening,
+            Direction(c => c.TrustedAllowlist.Add(entry),
+                c => c.TrustedAllowlist.Clear()));
+    }
+
+    [Fact]
+    public void Trusted_model_save_guard_only_accepts_one_new_entry()
+    {
+        var before = Baseline();
+        var added = new TrustedAllowEntry
+        {
+            Id = "allow-1", TargetId = "t", Scope = TrustedAllowScope.ExactUrl,
+            Pattern = "http://10.127.48.252:32603/dashboard",
+            TrustedSource = "trusted-model",
+        };
+        var after = ConfigStore.Clone(before);
+        after.TrustedAllowlist.Add(added);
+
+        Assert.True(TrustedAllowlistSaveGuard.TryValidate(before, after, out var addError), addError);
+
+        var changedOther = ConfigStore.Clone(after);
+        changedOther.Ui.DryRun = true;
+        Assert.False(TrustedAllowlistSaveGuard.TryValidate(before, changedOther, out var otherError));
+        Assert.Contains("其他配置", otherError);
+
+        var existingBefore = ConfigStore.Clone(before);
+        existingBefore.TrustedAllowlist.Add(added);
+        var changedExisting = ConfigStore.Clone(existingBefore);
+        changedExisting.TrustedAllowlist[0].Title = "changed";
+        changedExisting.TrustedAllowlist.Add(new TrustedAllowEntry
+        {
+            Id = "allow-2", TargetId = "t", Scope = TrustedAllowScope.ExactUrl,
+            Pattern = "http://10.127.48.252:32603/usage",
+            TrustedSource = "trusted-model",
+        });
+        Assert.False(TrustedAllowlistSaveGuard.TryValidate(existingBefore, changedExisting, out var existingError));
+        Assert.Contains("已有", existingError);
+
+        var two = ConfigStore.Clone(before);
+        two.TrustedAllowlist.Add(added);
+        two.TrustedAllowlist.Add(new TrustedAllowEntry
+        {
+            Id = "allow-2", TargetId = "t", Scope = TrustedAllowScope.ExactUrl,
+            Pattern = "http://10.127.48.252:32603/usage",
+            TrustedSource = "trusted-model",
+        });
+        Assert.False(TrustedAllowlistSaveGuard.TryValidate(before, two, out var countError));
+        Assert.Contains("一条", countError);
+    }
+
+    [Fact]
     public void No_change_is_neutral()
     {
         Assert.Equal(ChangeDirection.Neutral, Direction(_ => { }));

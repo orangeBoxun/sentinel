@@ -1383,6 +1383,44 @@ public class ModelTests
     }
 
     [Fact]
+    public void 可信放行建议解析范围和拒绝模糊输入()
+    {
+        Assert.True(TrustedAllowSuggestion.TryParse(
+            "{\"scope\":\"exact_url\",\"pattern\":\"https://example.com/a#x\",\"reason\":\"稳定页面\"}",
+            out var exact));
+        Assert.Equal(TrustedAllowScope.ExactUrl, exact.Scope);
+        Assert.Equal("https://example.com/a", exact.Pattern);
+
+        Assert.True(TrustedAllowSuggestion.TryParse(
+            "{\"scope\":\"domain\",\"pattern\":\"example.com\",\"include_subdomains\":true,\"reason\":\"稳定服务\"}",
+            out var domain));
+        Assert.Equal(TrustedAllowScope.Domain, domain.Scope);
+        Assert.True(domain.IncludeSubdomains);
+        Assert.Equal("example.com", domain.Pattern);
+
+        Assert.True(TrustedAllowSuggestion.TryParse(
+            "{\"scope\":\"none\",\"pattern\":\"\",\"reason\":\"不确定\"}",
+            out var none));
+        Assert.Equal(TrustedAllowSuggestionOutcome.NoSuggestion, none.Outcome);
+
+        Assert.False(TrustedAllowSuggestion.TryParse(
+            "{\"scope\":\"domain\",\"pattern\":\"not a domain\"}", out _));
+
+        Assert.True(TrustedAllowSuggestion.TryParse(
+            "{\"scope\":\"exact_url\",\"pattern\":\"http://10.127.48.252:32603/dashboard\",\"reason\":\"内部服务\"}",
+            out var intranet));
+        Assert.Equal("http://10.127.48.252:32603/dashboard", intranet.Pattern);
+
+        Assert.False(TrustedAllowSuggestion.TryParse(
+            "{\"scope\":\"domain\",\"pattern\":\"http://10.127.48.252:32603/dashboard\"}",
+            out _, out var invalidDomainReason));
+        Assert.Contains("域名", invalidDomainReason);
+
+        Assert.False(TrustedAllowSuggestion.TryParse("模型没有按 JSON 返回", out _, out var formatReason));
+        Assert.Contains("JSON", formatReason);
+    }
+
+    [Fact]
     public async Task 缓存快照带上来源和理由_清空之后就没有了()
     {
         var config = ChainConfig(("cheap", true));

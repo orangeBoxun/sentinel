@@ -117,6 +117,56 @@ public sealed class AgentState : IDisposable
     public bool SaveConfig() => Save(Config, null);
 
     /// <summary>
+    /// Saves the single trusted-model allowlist decision through its restricted Service command. The
+    /// command is intentionally separate from <see cref="SaveConfig"/>: ordinary relaxing edits still
+    /// require an unlock token.
+    /// </summary>
+    public bool SaveTrustedAllowlist()
+    {
+        var saved = Service.TrySaveTrustedAllowlist(Config, out var error, out var reached);
+
+        if (saved)
+        {
+            SaveError = null;
+            PendingConfig = null;
+            PendingUnlockRequest = null;
+            Monitor.RequestConfigRefresh();
+            return true;
+        }
+
+        if (reached)
+        {
+            SaveError = error ?? "可信放行保存被服务拒绝";
+            ReloadConfig();
+            return false;
+        }
+
+        var previous = ConfigStore.LoadOrDefault(ConfigPath);
+        if (!TrustedAllowlistSaveGuard.TryValidate(previous, Config, out var guardError))
+        {
+            SaveError = guardError ?? "可信放行保存被拒绝";
+            ReloadConfig();
+            return false;
+        }
+
+        try
+        {
+            ConfigStore.Save(Config, ConfigPath);
+        }
+        catch (Exception ex)
+        {
+            SaveError = $"无法写入 {ConfigPath}：{ex.Message}";
+            return false;
+        }
+
+        SaveError = null;
+        PendingConfig = null;
+        PendingUnlockRequest = null;
+        Monitor.RequestConfigRefresh();
+        return true;
+    }
+
+    /// <summary>
     /// Re-sends the configuration that was refused, with a token.
     ///
     /// <para>

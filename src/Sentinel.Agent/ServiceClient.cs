@@ -91,6 +91,32 @@ public sealed class ServiceClient
     }
 
     /// <summary>
+    /// Saves only the one-entry addition produced by the trusted-model guardian. The Service checks the
+    /// shape of the change before writing it, so ordinary config edits still use <see cref="TrySave"/>
+    /// and remain token-gated.
+    /// </summary>
+    public bool TrySaveTrustedAllowlist(AppConfig config, out string? error, out bool reached)
+    {
+        var reply = Send(new IpcRequest(Ipc.SaveTrustedAllowlist, Ipc.Serialize(config)));
+
+        error = reply.Error;
+        reached = reply.Reached;
+
+        lock (_gate)
+        {
+            IsAvailable = reply.Reached;
+
+            if (reply.Ok && reply.Payload is not null
+                && Ipc.Deserialize<ConfigEnvelope>(reply.Payload) is { } envelope)
+            {
+                KnownVersion = envelope.Version;
+            }
+        }
+
+        return reply.Ok;
+    }
+
+    /// <summary>
     /// Spends one pause on a rule. Only the Service can grant one: the budget is its bookkeeping, and
     /// the Agent runs as the user who wants to spend it.
     /// </summary>

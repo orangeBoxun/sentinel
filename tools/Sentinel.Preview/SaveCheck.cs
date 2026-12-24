@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -7,6 +8,7 @@ using System.Windows.Threading;
 using Sentinel.Agent;
 using Sentinel.Core.Config;
 using Sentinel.Core.Models;
+using Sentinel.Core.Unlock;
 
 namespace Sentinel.Preview;
 
@@ -332,6 +334,45 @@ internal static class SaveCheck
         ok &= errors.Count == 1;                       // 只有"规则指向不存在的策略"那一条
         ok &= issues.Count(i => i.Severity == IssueSeverity.Warning) >= 2;   // 半成品那条 + 规则缺内容那些
 
+        // ---- 三、可信模型决定的永久放行不应再被令牌门挡住
+        var trustedCandidate = ConfigStore.Clone(state.Config);
+        trustedCandidate.TrustedAllowlist.Add(new TrustedAllowEntry
+        {
+            Id = "trusted-preview",
+            TargetId = "t1",
+            Scope = TrustedAllowScope.ExactUrl,
+            Pattern = "http://10.127.48.252:32603/dashboard",
+            Title = "仪表盘",
+            Rationale = "内部服务页面",
+            TrustedSource = "Preview / trusted-model",
+        });
+        state.Config = trustedCandidate;
+
+        var trustedSaved = state.SaveTrustedAllowlist();
+        Console.WriteLine();
+        Console.WriteLine($"可信模型新增永久放行（保护已开启）: {(trustedSaved ? "直接保存" : "被拒：" + state.SaveError)}");
+        ok &= trustedSaved;
+        ok &= state.Config.TrustedAllowlist.Any(e => e.Id == "trusted-preview");
+
+        // 普通保存仍然必须走令牌，不允许把专用命令变成整个配置的后门。
+        var ordinaryCandidate = ConfigStore.Clone(state.Config);
+        ordinaryCandidate.TrustedAllowlist.Add(new TrustedAllowEntry
+        {
+            Id = "ordinary-preview",
+            TargetId = "t1",
+            Scope = TrustedAllowScope.ExactUrl,
+            Pattern = "http://10.127.48.252:32603/usage",
+            Title = "用量",
+            Rationale = "普通保存测试",
+            TrustedSource = "Preview / ordinary",
+        });
+        state.Config = ordinaryCandidate;
+
+        var ordinarySaved = state.SaveConfig();
+        Console.WriteLine($"普通保存新增永久放行: {(ordinarySaved ? "意外直接保存" : "按预期要求令牌")}");
+        ok &= !ordinarySaved;
+        ok &= state.PendingUnlockRequest is not null;
+
         window.Close();
 
         Console.WriteLine();
@@ -422,6 +463,10 @@ internal static class SaveCheck
         });
 
         ConfigStore.Save(config, path);
+
+        using var unlockKey = RSA.Create(2048);
+        File.WriteAllText(UnlockAuthority.PublicKeyPathFor(path),
+            unlockKey.ExportSubjectPublicKeyInfoPem());
     }
 
     private static string? FindService()

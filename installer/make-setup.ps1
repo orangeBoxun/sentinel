@@ -56,7 +56,7 @@ if (-not (Test-Path (Join-Path $Payload 'Sentinel.Agent.exe'))) {
 $setupOut = Join-Path $env:TEMP ("sentinel-setup-app-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 
 dotnet publish (Join-Path $root 'src\Sentinel.Setup') -c Release -o $setupOut --nologo `
-    -p:PublishSingleFile=true --self-contained false | Out-Null
+    -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false --self-contained false | Out-Null
 
 if (-not (Test-Path (Join-Path $setupOut 'Sentinel.Setup.exe'))) {
     throw "安装程序没构建出来。"

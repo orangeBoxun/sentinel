@@ -34,6 +34,7 @@ public sealed class MonitorLoop
 
     /// <summary>模型判定的调度。Null 表示这一轮没接监督，「模型监督」那种规则就不生效。</summary>
     private readonly IModelSupervisor? _models;
+    private IReadOnlyList<TrustedAllowEntry> _trustedAllowlist = Array.Empty<TrustedAllowEntry>();
 
     // Held rather than passed in per tick: the loop owns its config so a change can be applied
     // selectively instead of by rebuilding the loop (which would throw away every cached read).
@@ -80,7 +81,8 @@ public sealed class MonitorLoop
         IAuditLog audit,
         AppConfig config,
         string? configPath = null,
-        IModelSupervisor? models = null)
+        IModelSupervisor? models = null,
+        IEnumerable<TrustedAllowEntry>? trustedAllowlist = null)
     {
         _enumerator = enumerator;
         _reader = reader;
@@ -89,11 +91,14 @@ public sealed class MonitorLoop
         _audit = audit;
         _configPath = configPath;
         _models = models;
+        _trustedAllowlist = trustedAllowlist is null
+            ? Array.Empty<TrustedAllowEntry>()
+            : trustedAllowlist.ToList();
 
         // A private copy: the UI edits the live config object in place, so holding that same instance
         // would make every later comparison of "old vs new" trivially report no change.
         _config = ConfigStore.Clone(config);
-        _engine = new RuleEngine(_config.Schedules, _models);
+        _engine = new RuleEngine(_config.Schedules, _models, _trustedAllowlist);
         _dryRun = _config.Ui.DryRun;
     }
 
@@ -118,7 +123,8 @@ public sealed class MonitorLoop
         }
 
         _config = ConfigStore.Clone(config);
-        _engine = new RuleEngine(_config.Schedules, _models);
+        _trustedAllowlist = _config.TrustedAllowlist.ToList();
+        _engine = new RuleEngine(_config.Schedules, _models, _trustedAllowlist);
 
         if (_dryRun != _config.Ui.DryRun)
         {

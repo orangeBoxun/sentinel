@@ -360,7 +360,7 @@
                                         </WrapPanel>
 
                                         <TextBlock x:Name="RulePatternsLabel" Style="{StaticResource FieldLabel}" Margin="0,0,0,8" Text="匹配内容（每行一条）" />
-                                        <TextBox x:Name="RulePatternsBox" Height="104" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Style="{StaticResource MonoTextBox}" />
+                                        <TextBox x:Name="RulePatternsBox" Height="104" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Style="{StaticResource MonoTextBox}" TextChanged="RulePatterns_Changed" />
                                         <TextBlock x:Name="RulePatternsHint" Style="{StaticResource Caption}" Margin="0,8,0,0"
                                                    TextWrapping="Wrap" Visibility="Collapsed" />
                                     </StackPanel>
@@ -691,6 +691,9 @@
                         <RadioButton x:Name="ModelTabCache" GroupName="ModelTabs"
                                      Style="{StaticResource SegmentedOption}"
                                      Content="缓存" Checked="ModelTab_Changed" />
+                        <RadioButton x:Name="ModelTabTrusted" GroupName="ModelTabs"
+                                     Style="{StaticResource SegmentedOption}"
+                                     Content="可信放行" Checked="ModelTab_Changed" />
                     </StackPanel>
 
                     <!-- ==================== 列表（默认看到的就是它） ==================== -->
@@ -1093,6 +1096,19 @@
                         </Grid>
                     </DockPanel>
 
+                    <!-- ==================== 可信放行（永久 URL/域名例外） ==================== -->
+                    <DockPanel x:Name="ModelTrustedView" Grid.Row="1" Visibility="Collapsed">
+                        <StackPanel DockPanel.Dock="Top">
+                            <TextBlock Style="{StaticResource H1}" Text="可信放行" />
+                            <TextBlock Style="{StaticResource Hint}" Margin="0,7,0,0" TextWrapping="Wrap"
+                                       Text="这里是永久的 URL / 域名放行，不是模型缓存。命中之后会跳过普通模型判断；域名级放行范围更大，删除或缩小范围随时可以做。" />
+                            <TextBlock x:Name="TrustedAllowStatusText" Style="{StaticResource Hint}" Margin="0,12,0,0" />
+                        </StackPanel>
+                        <ScrollViewer Margin="0,16,0,0" VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="TrustedAllowListPanel" />
+                        </ScrollViewer>
+                    </DockPanel>
+
                     <!-- ==================== 编辑（点「编辑」整页切换过来） ==================== -->
                     <ScrollViewer x:Name="ModelEditView" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                         <StackPanel>
@@ -1321,8 +1337,12 @@
                                               DisplayMemberPath="Display" />
                                     <Button x:Name="TrustedJudgeButton" Style="{StaticResource PrimaryIconButton}"
                                             Tag="{StaticResource IconCheck}" Content="让可信模型定论"
-                                            Margin="0,0,20,0" Click="TrustedJudge_Click"
+                                            Margin="0,0,10,0" Click="TrustedJudge_Click"
                                             ToolTip="用可信模型重判这一页；结果直接写进缓存，一小时内沿用" />
+                                    <Button x:Name="TrustedAllowSuggestButton" Style="{StaticResource ToolIconButton}"
+                                            Tag="{StaticResource IconPlus}" Content="生成可信放行建议"
+                                            Click="TrustedAllowSuggest_Click"
+                                            ToolTip="请可信模型建议精确 URL 或域名范围；确认后才会永久保存" />
 
                                     <Button Style="{StaticResource ToolIconButton}" Tag="{StaticResource IconTrash}"
                                             Content="清掉旧判定" Click="ForgetModelVerdict_Click"
